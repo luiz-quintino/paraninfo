@@ -606,7 +606,7 @@ def product_new(request):
 				vr_acrescimo=increase,
 				dia_vencimento=due_day,
 				ajustar_atrasadas=int(request.POST.get('adjust')),
-				ativo=int(request.POST.get(ATIVO)),
+				ativo=int(request.POST.get('ativo')),
 				log_id=log_id
 			)
 

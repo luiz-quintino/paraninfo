@@ -1,7 +1,7 @@
 #!/bin/bash
 echo ""
 echo "**************************************************************************************"
-echo "*                      Uptade files version 1.0.0 - by Luiz Quintino                 *"
+echo "*                      Uptade files version 1.1.0 - by Luiz Quintino                 *"
 echo "**************************************************************************************"
 
 # Identifica o ambiente: dev | prod
@@ -11,15 +11,17 @@ PASTA_AMBIENTE="$(basename "$(dirname "$CURRENT_DIR")")"
 case "$PASTA_AMBIENTE" in
     dev_paraninfo)
         GUNICORN_SERVICE="gunicorn_paraninfo_dev"
-		AMBIENTE="dev"
-		BRANCH="development"
-		
+WORKER_SERVICE="paraninfo-balance-worker-dev"
+                AMBIENTE="dev"
+                BRANCH="development"
+
         ;;
     prod_paraninfo)
         GUNICORN_SERVICE="gunicorn_paraninfo"
-		AMBIENTE="prod"
-		BRANCH="main"
-		
+WORKER_SERVICE="paraninfo-balance-worker"
+                AMBIENTE="prod"
+                BRANCH="main"
+
         ;;
     *)
         echo "[1] ❌  Ambiente desconhecido: $PASTA_AMBIENTE"
@@ -70,7 +72,7 @@ git reset --hard "$REMOTO/$BRANCH"
 # Verifica se o pull foi bem-sucedido
 if [ $? -eq 0 ]; then
     echo "✅  Código atualizao!"
-	chmod +x atualizar_codigo.sh
+        chmod +x atualizar_codigo.sh
 else
     echo "[3] ❌  Falha ao atualizar o código."
     exit 1
@@ -98,6 +100,14 @@ echo "🚀  Reiniciando Gunicorn..."
 sudo systemctl restart "$GUNICORN_SERVICE"
 if [ $? -ne 0 ]; then
  echo "[7] ❌  Erro ao reiniciar Gunicorn."
+ deactivate
+ exit 1
+fi
+
+echo "⚙️ Reiniciando worker de fechamento ($WORKER_SERVICE)..."
+sudo systemctl restart "$WORKER_SERVICE"
+if [ $? -ne 0 ]; then
+ echo "[8] ❌ Erro ao reiniciar o worker de fechamento."
  deactivate
  exit 1
 fi
