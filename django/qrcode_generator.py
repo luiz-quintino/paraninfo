@@ -1,4 +1,5 @@
 import hashlib
+import re
 from decimal import Decimal
 from pathlib import Path
 
@@ -26,6 +27,13 @@ def _tlv(tag: str, value: str) -> str:
     return f"{tag}{len(value):02d}{value}"
 
 
+def _normalizar_chave_pix(pix_key: str) -> str:
+    """Remove a pontuação de chaves CNPJ no formato XX.XXX.XXX/XXXX-XX."""
+    if re.fullmatch(r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", pix_key):
+        return re.sub(r"\D", "", pix_key)
+    return pix_key
+
+
 def gerar_payload_pix(pix_key, merchant_name, merchant_city, amount, txid="***"):
     """Gera o texto Pix Copia e Cola estático conforme a estrutura EMV BR Code."""
     amount_value = Decimal(str(amount)).quantize(Decimal("0.01"))
@@ -33,7 +41,7 @@ def gerar_payload_pix(pix_key, merchant_name, merchant_city, amount, txid="***")
         raise ValueError("O valor do Pix deve ser maior que zero.")
 
     gui = _tlv("00", "br.gov.bcb.pix")
-    pix_key_field = _tlv("01", pix_key)
+    pix_key_field = _tlv("01", _normalizar_chave_pix(pix_key))
     merchant_account = _tlv("26", gui + pix_key_field)
     additional_data = _tlv("62", _tlv("05", txid))
     payload_without_crc = "".join((
