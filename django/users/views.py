@@ -671,7 +671,7 @@ def user_list(request):
 
     else:
         # Usuário com acesso "user" verá apenas o próprio registro
-        associados = associados.filter(codigo_associado=request.user.username)
+        associados = associados.filter(id=request.user_id)
 
     if user_role(request) in {'presidente', 'vice-presidente', 'tesoureiro', 'fiscal'}:
         menu_options.append(MENU_USERS_PAGAMENTOS)
