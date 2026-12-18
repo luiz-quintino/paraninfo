@@ -16,11 +16,12 @@ from django.contrib.auth.decorators import login_required, user_passes_test
 from django.db import IntegrityError, transaction
 from django.db.models import Max
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 
 from users.models import tbAssociados
 
 from .models import lstParcelas, tbCompra, tbMediaFiles, tbParcelamento, tbPlanoPagamentoProduto, tbProduto
-from config.menus import MENU_VOLTAR, MENU_PRODUTOS_INCLUIR
+from config.menus import menu_url, MENU_VOLTAR, MENU_PRODUTOS_INCLUIR, MENU_PRODUTOS_USER
 from utils import save_log, is_admin, is_app_admin, user_role
 from email_app.manage_email import purchase_mail, purchase_approved_mail
 
@@ -157,6 +158,7 @@ def product_list_context(request, associado):
 def product_list(request, UUID=None):
 	message = {'type': 'info', 'text': '', 'title': 'Lista de Produtos', 'function': ''}
 	menu_options = [MENU_VOLTAR]
+	menu_options.append(menu_url(MENU_PRODUTOS_USER, url=reverse('products:product_my_list', kwargs={'UUID': request.user_uuid})))
 
 	if user_role(request) in ['presidente', 'vice-presidente', 'secretario'] or is_app_admin(request):
 		menu_options.append(MENU_PRODUTOS_INCLUIR)

@@ -12,6 +12,7 @@ from django.shortcuts import get_object_or_404
 from django.http import FileResponse, Http404, JsonResponse
 from django.db.models import Sum
 from pathlib import Path
+from django.urls import reverse
 
 from config.constants import MONTHS
 from utils import save_log, is_admin, is_app_admin, user_role
@@ -37,7 +38,7 @@ from paraninfo_admin.models import tbComissao
 from qrcode_generator import gera_qrcode, gerar_payload_pix
 
 from config.menus import MENU_CONTABILIDADE_VER_EXTRATO, \
-                        MENU_CONTABILIDADE_INADIMPLENTES, \
+                        MENU_BALANCE_MY, \
                         MENU_CONTABILIDADE_ASSINAR_LIVRO_CAIXA, \
                         MENU_CONTABILIDADE_LIVRO_CAIXA, \
                         MENU_CONTABILIDADE_EMITIR_COBRANCA, \
@@ -49,6 +50,9 @@ from config.menus import MENU_CONTABILIDADE_VER_EXTRATO, \
                         MENU_MENU_CONTABILIDADE, \
                         MENU_VOLTAR
 
+def menu_url(menu: dict, url: str) -> dict:
+    menu['url']= url
+    return menu
 
 def get_pix_details(comissao_id):
     comissao = tbComissao.objects.filter(id=comissao_id).first()
@@ -542,6 +546,8 @@ def balance_overview(request):
         MENU_CONTABILIDADE_LIVRO_CAIXA,
         # MENU_CONTABILIDADE_MENSALIDADDES,
     ]
+
+    menu_options.append(menu_url(MENU_BALANCE_MY, url=reverse('balance:balance_my', kwargs={'usuario': request.user_uuid})))
 
     # if user_role(request) in ['presidente', 'vice-presidente', 'tesoureiro'] or is_app_admin(request):
     #     menu_options.append(MENU_CONTABILIDADE_FECHAR_BALANCO)
