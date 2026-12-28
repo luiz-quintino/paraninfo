@@ -118,7 +118,7 @@
                 <label for="file1">
                     <img src="{% static 'open.png' %}" alt="Selecionar arquivo" class="upload-icon">
                 </label>
-                <input type="file" id="file1" name="file1" accept=".jpg" class="hide-input">
+                <input type="file" id="file1" name="file1" accept=".jpg,.pdf,application/pdf,image/jpeg" class="hide-input">
             </div>
 
             <div class="form-group">
@@ -131,7 +131,7 @@
                 <label for="file2">
                     <img src="{% static 'open.png' %}" alt="Selecionar arquivo" class="upload-icon">
                 </label>
-                <input type="file" id="file2" name="file2" accept=".jpg" class="hide-input">
+                <input type="file" id="file2" name="file2" accept=".jpg,.pdf,application/pdf,image/jpeg" class="hide-input">
             </div>
 
             <!-- Aceite -->
@@ -181,15 +181,9 @@
                 fileLabel.style.border = '1px solid green';
             }
 
-            document.getElementById(fileId).addEventListener('click', 
-                function() {
-                    // Exibe a ampulheta antes de ler o arquivo
-                    showLoadingOverlay();
-                });
-
             document.getElementById(fileId).addEventListener('change', 
                 function() {
-                    // Função para manipular a seleção do arquivo
+                    // Oculta a ampulheta se houver outra ação que a tenha exibido.
                     hideLoadingOverlay();
 
                     if (this.files.length > 0 ) {
@@ -291,8 +285,8 @@
             const cep = document.getElementById('cep').value.trim();
             const file1 = document.getElementById('file1').files.length;
             const file2 = document.getElementById('file2').files.length;
-            const fileType1 = document.getElementById('file1').files[0]?.type;
-            const fileType2 = document.getElementById('file2').files[0]?.type;
+            const fileExtension1 = document.getElementById('file1').files[0]?.name.match(/\.([^.]+)$/)?.[1].toLowerCase();
+            const fileExtension2 = document.getElementById('file2').files[0]?.name.match(/\.([^.]+)$/)?.[1].toLowerCase();
             const editingMode = this.dataset.editing === 'true';
             const aceite1 = document.getElementById('aceite1').checked;
             const aceite2 = document.getElementById('aceite2').checked;
@@ -316,8 +310,8 @@
             if (!isValidDate(nascimentoAluno)) errors.push('Informe uma data de nascimento válida para o aluno (dd/mm/aaaa).');
             if (!editingMode && file1 === 0) errors.push('O campo "Documento de identidade do responsável com foto" é obrigatório.');
             if (!editingMode && file2 === 0) errors.push('O campo "Comprovante de endereço no nome do responsável" é obrigatório.');
-            if (file1 > 0 && fileType1 !== 'image/jpeg') errors.push('O arquivo do campo "Documento de identidade do responsável com foto" deve ser uma imagem JPG.');
-            if (file2 > 0 && fileType2 !== 'image/jpeg') errors.push('O arquivo do campo "Comprovante de endereço do responsável" deve ser uma imagem JPG.');
+            if (file1 > 0 && !['jpg', 'pdf'].includes(fileExtension1)) errors.push('O arquivo do campo "Documento de identidade do responsável com foto" deve ser JPG ou PDF.');
+            if (file2 > 0 && !['jpg', 'pdf'].includes(fileExtension2)) errors.push('O arquivo do campo "Comprovante de endereço do responsável" deve ser JPG ou PDF.');
             if (!aceite1) errors.push('Você deve aceitar o Regimento Interno da Comissão de Formatura.');
             if (!aceite2) errors.push('Você deve aceitar a Declaração de Práticas de Certificação da Autoridade Certificadora.');
             if (!aceite3) errors.push('Você deve aceitar a autorização para uso dos seus dados conforme LGPD.');

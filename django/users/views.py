@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from django.conf import settings
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from django.core.paginator import Paginator
 from django.http import FileResponse, Http404
 from django.contrib.auth.decorators import user_passes_test
@@ -312,8 +312,8 @@ def invitation_view(request, uuid):
     if not editing and (not file_rg or not file_endereco):
         errors.append('Anexe o documento de identidade e o comprovante de residência.')
     for uploaded_file in (file_rg, file_endereco):
-        if uploaded_file and not uploaded_file.name.lower().endswith('.jpg'):
-            errors.append('Os documentos anexados devem estar no formato JPG.')
+        if uploaded_file and Path(uploaded_file.name).suffix.lower() not in {'.jpg', '.pdf'}:
+            errors.append('Os documentos anexados devem estar no formato JPG ou PDF.')
 
     if errors:
         return _render_invitation(
@@ -350,9 +350,17 @@ def invitation_view(request, uuid):
     record.cep = cep
     record.situacao_id = 1
     if file_rg:
-        record.foto_identidade = fs.save(f'{record_uuid}_rg.jpg', file_rg)
+        file_extension = Path(file_rg.name).suffix.lower()
+        record.foto_identidade = fs.save(
+            f'{record.comissao}/documentos/{record_uuid}_rg{file_extension}',
+            file_rg,
+        )
     if file_endereco:
-        record.foto_endereco = fs.save(f'{record_uuid}_endereco.jpg', file_endereco)
+        file_extension = Path(file_endereco.name).suffix.lower()
+        record.foto_endereco = fs.save(
+            f'{record.comissao}/documentos/{record_uuid}_endereco{file_extension}',
+            file_endereco,
+        )
     record.log_id = save_log(request, 'Ficha de Cadastro', 13)
     record.save()
 
@@ -451,7 +459,7 @@ def pdf_viewer(request, uuid, document_key):
 
 
 def user_document_view(request, uuid, document_key):
-    """Exibe um anexo JPG de convidado/associado após validar o acesso."""
+    """Exibe um anexo JPG ou PDF após validar o acesso."""
     associated = tbAssociados.objects.filter(uuid=uuid).first()
     guest = None if associated else tbConvidado.objects.filter(uuid=uuid).first()
     record = associated or guest
@@ -487,15 +495,31 @@ def user_document_view(request, uuid, document_key):
         raise Http404('Documento não encontrado.')
 
     filename = getattr(record, document_field, '')
-    if not filename or Path(filename).name != filename or Path(filename).suffix.lower() != '.jpg':
+    storage_path = PurePosixPath(filename) if filename else None
+    valid_commission_path = bool(
+        storage_path
+        and len(storage_path.parts) == 3
+        and storage_path.parts[0] == str(record.comissao)
+        and storage_path.parts[1] == 'documentos'
+    )
+    extension = storage_path.suffix.lower() if storage_path else ''
+    if (
+        not filename
+        or '\\' in filename
+        or not storage_path
+        or storage_path.is_absolute()
+        or '..' in storage_path.parts
+        or not valid_commission_path
+        or extension not in {'.jpg', '.pdf'}
+    ):
         raise Http404('Documento não encontrado.')
     if not default_storage.exists(filename):
         raise Http404('Documento não encontrado.')
 
     return FileResponse(
         default_storage.open(filename, 'rb'),
-        content_type='image/jpeg',
-        filename=Path(filename).name,
+        content_type='application/pdf' if extension == '.pdf' else 'image/jpeg',
+        filename=storage_path.name,
         as_attachment=False,
     )
                 
@@ -863,6 +887,8 @@ def user_record(request, uuid=None):
             'message': message,
             'identity_document_available': bool(getattr(associado, 'foto_identidade', '')),
             'address_document_available': bool(getattr(associado, 'foto_endereco', '')),
+            'identity_document_is_pdf': Path(getattr(associado, 'foto_identidade', '') or '').suffix.lower() == '.pdf',
+            'address_document_is_pdf': Path(getattr(associado, 'foto_endereco', '') or '').suffix.lower() == '.pdf',
         })
 
     if request.method == 'POST':
@@ -1055,6 +1081,12 @@ def user_record(request, uuid=None):
         'address_document_available': bool(
             getattr(associado, 'foto_endereco', '')
         ),
+        'identity_document_is_pdf': Path(
+            getattr(associado, 'foto_identidade', '') or ''
+        ).suffix.lower() == '.pdf',
+        'address_document_is_pdf': Path(
+            getattr(associado, 'foto_endereco', '') or ''
+        ).suffix.lower() == '.pdf',
     }
 
     return render(request, 'users/user_record.html', context)

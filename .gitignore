@@ -193,3 +193,4 @@ cython_debug/
 WEB.docx
 WEB.mht
 ~$Paraninfo.pptx
+.vscode/settings.json

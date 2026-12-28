@@ -166,10 +166,16 @@
                 <div class="attached-documents">
                     <h3>Documentos anexados</h3>
                     {% if identity_document_available %}
-                        <p><a href="{% url 'user_document' uuid=associado.uuid document_key='identity' %}" target="_blank" rel="noopener noreferrer">Visualizar documento de identidade</a></p>
+                        <p><a href="{% url 'user_document' uuid=associado.uuid document_key='identity' %}" target="_blank" rel="noopener noreferrer">Visualizar documento de identidade{% if identity_document_is_pdf %} (PDF){% endif %}</a></p>
+                        <!-- {% if identity_document_is_pdf %}
+                            <iframe src="{% url 'user_document' uuid=associado.uuid document_key='identity' %}" title="Documento de identidade em PDF" width="100%" height="600" style="border: 1px solid #ccc;"></iframe>
+                        {% endif %} -->
                     {% endif %}
                     {% if address_document_available %}
-                        <p><a href="{% url 'user_document' uuid=associado.uuid document_key='address' %}" target="_blank" rel="noopener noreferrer">Visualizar comprovante de residência</a></p>
+                        <p><a href="{% url 'user_document' uuid=associado.uuid document_key='address' %}" target="_blank" rel="noopener noreferrer">Visualizar comprovante de residência{% if address_document_is_pdf %} (PDF){% endif %}</a></p>
+                        <!-- {% if address_document_is_pdf %}
+                            <iframe src="{% url 'user_document' uuid=associado.uuid document_key='address' %}" title="Comprovante de residência em PDF" width="100%" height="600" style="border: 1px solid #ccc;"></iframe>
+                        {% endif %} -->
                     {% endif %}
                 </div>
             {% endif %}
