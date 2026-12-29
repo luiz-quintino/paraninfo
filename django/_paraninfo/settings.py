@@ -1,5 +1,6 @@
 from decouple import config
 from django.contrib.messages import constants as messages
+from django.core.exceptions import ImproperlyConfigured
 
 from pathlib import Path
 
@@ -16,9 +17,10 @@ SECRET_KEY = config('SECRET_KEY')
 # Used to paint the title in red to identify the development enviroment
 DEVELOPMENT_ENVIRONMENT = config('DEVELOPMENT', default=False, cast=bool)
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
-PRODUCTION = False  # Enable to load images during tests in production enviroment
+PRODUCTION = config('PRODUCTION', default=not DEVELOPMENT_ENVIRONMENT, cast=bool)
+DEBUG = config('DEBUG', default=False, cast=bool)
+if PRODUCTION and DEBUG:
+    raise ImproperlyConfigured('DEBUG must be False when PRODUCTION is True.')
 
 if PRODUCTION:   
     ALLOWED_HOSTS = ['187.77.243.54', 
@@ -29,10 +31,11 @@ else:                # Development
     ALLOWED_HOSTS = ['187.77.243.54', 
                      '127.0.0.1', 
                      'localhost',
-                     'paraninfo.com.br',
                      'dev.paraninfo.com.br'
     ]
-    
+
+SESSION_COOKIE_SECURE = PRODUCTION or config('SESSION_COOKIE_SECURE', default=False, cast=bool)
+CSRF_COOKIE_SECURE = PRODUCTION or config('CSRF_COOKIE_SECURE', default=False, cast=bool)
 
 
 # Application definition

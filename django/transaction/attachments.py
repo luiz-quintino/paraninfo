@@ -1,6 +1,7 @@
 from pathlib import Path, PurePosixPath
 
 from django.conf import settings
+from django.urls import reverse
 
 from products.models import tbMediaFiles
 
@@ -14,17 +15,9 @@ def get_comprovante_details(extrato):
 		return {'name': '', 'url': ''}
 
 	original_name = (media.original_file_name or '').replace('\\', '/')
-	folder = (media.folder or '').replace('\\', '/').rstrip('/')
-	if folder.startswith('media/'):
-		file_url = f'/{folder}/{media.new_file_name}'
-	elif folder.startswith('/media/'):
-		file_url = f'{folder}/{media.new_file_name}'
-	else:
-		file_url = f"{settings.MEDIA_URL.rstrip('/')}/{folder.strip('/')}/{media.new_file_name}"
-
 	return {
 		'name': PurePosixPath(original_name).stem,
-		'url': file_url,
+		'url': reverse('view_extrato_comprovante', kwargs={'extrato_id': extrato.id}),
 	}
 
 
@@ -35,7 +28,11 @@ def get_media_file_path(media):
 		folder = folder[len('media/'):]
 
 	media_root = Path(settings.MEDIA_ROOT).resolve()
-	file_path = (media_root / folder / media.new_file_name).resolve()
+	file_name = PurePosixPath((media.new_file_name or '').replace('\\', '/'))
+	if not file_name.name or file_name.name != str(file_name):
+		return None
+
+	file_path = (media_root / folder / file_name.name).resolve()
 	try:
 		file_path.relative_to(media_root)
 	except ValueError:

@@ -14,6 +14,7 @@ urlpatterns = [
     path("edit-extrato", views.edit_extrato_view, name="edit_extrato"),             # configurações de entrada de extrato
     
     path("get-extrato-details/<int:extrato_id>/", views.get_extrato_details, name='get_extrato_details'),
+    path("comprovantes/<int:extrato_id>/", views.view_extrato_comprovante, name='view_extrato_comprovante'),
     path("upload-extrato-comprovante/<int:extrato_id>/", views.upload_extrato_comprovante, name='upload_extrato_comprovante'),
     
     path("boleto", views.boleto_view, name="boleto"),             

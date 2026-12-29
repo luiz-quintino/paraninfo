@@ -774,6 +774,12 @@ def get_extrato_details(request, extrato_id):
     """
         Retorna os detalhes de um extrato específico em formato JSON.
     """
+    if user_role(request) not in {'presidente', 'vice-presidente', 'tesoureiro', 'conselho fiscal'} and not is_app_admin(request):
+        return JsonResponse(
+            {'error': 'Você não tem permissão para consultar movimentações.'},
+            status=403,
+        )
+
     extrato = get_object_or_404(
         tbExtrato.objects.select_related('transacao'),
         id=extrato_id,

@@ -1,11 +1,16 @@
 from django.contrib.auth import views as auth_views
 from django.contrib import admin
-from django.urls import path
-from django.urls import include
+from django.urls import include, path, re_path
+from django.http import Http404
 
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib.staticfiles.urls import staticfiles_urlpatterns
+
+
+def private_media_not_found(request):
+    raise Http404(request.path)
+
 
 urlpatterns = [
     # Rota para home projeto Django
@@ -20,6 +25,10 @@ urlpatterns = [
     path('balance-closing-jobs/', include('closing_jobs.urls', namespace='closing_jobs')),
     path('products/', include('products.urls')),
     path('certificate/', include('certificate.urls')),
+    re_path(
+        r'^media/[0-9]+/(?:comprovantes|documentos)(?:/|$)',
+        private_media_not_found,
+    ),
 
 ]
 

@@ -4,7 +4,13 @@ from django.contrib.auth.decorators import user_passes_test, login_required
 from django.shortcuts import render, get_object_or_404, redirect
 from django.db.models import OuterRef, Subquery
 from django.db import transaction as db_transaction
-from django.http import Http404, JsonResponse
+from django.http import (
+    FileResponse,
+    Http404,
+    HttpResponseBadRequest,
+    HttpResponseForbidden,
+    JsonResponse,
+)
 from django.shortcuts import get_object_or_404
 from django.db.models import Q
 from django.conf import settings
@@ -47,6 +53,33 @@ from config.menus import    MENU_VOLTAR, \
                             MENU_BALANCE_BOLETO_SALVAR, \
                             MENU_BALANCE_FECHAR_ANALISE_CONFIRMAR, \
                             MENU_BALANCE_REJEITAR_MOVIMENTACAO
+
+
+ASSOCIATION_ROLES = {'presidente', 'vice-presidente', 'tesoureiro'}
+REVIEW_ROLES = {'presidente', 'vice-presidente', 'conselho fiscal'}
+FINANCE_ROLES = ASSOCIATION_ROLES | REVIEW_ROLES
+
+
+def parse_duplicate_ids(value):
+    duplicate_ids = {}
+    if not value:
+        return duplicate_ids
+
+    for item in value.split(','):
+        parts = item.split(':')
+        if len(parts) != 2 or not all(re.fullmatch(r'[0-9]+', part) for part in parts):
+            raise ValueError('Formato inválido para IDs duplicados.')
+
+        new_id, original_id = (int(part) for part in parts)
+        if new_id <= 0 or original_id <= 0 or new_id in duplicate_ids:
+            raise ValueError('IDs duplicados inválidos.')
+        duplicate_ids[new_id] = original_id
+
+    return duplicate_ids
+
+
+def has_finance_role(request, roles=FINANCE_ROLES):
+    return user_role(request) in roles or is_app_admin(request)
 
 
 @login_required()
@@ -582,6 +615,19 @@ def analise_movimentacao_view(request):
     message = {'type': 'info', 'text': '', 'title': 'Analisar e classificar movimentação (Tesoureiro)', 'function': ''}
     target_status = None
 
+    if not has_finance_role(request):
+        return HttpResponseForbidden('Você não tem permissão para consultar movimentações.')
+
+    if request.method == 'POST':
+        if request.POST.get('return_to_review'):
+            if user_role(request) != 'presidente':
+                return JsonResponse({'error': 'Ação permitida somente ao presidente.'}, status=403)
+        elif request.POST.get('review') or request.POST.get('close') or request.POST.get('confirm_close'):
+            if not has_finance_role(request, REVIEW_ROLES):
+                return HttpResponseForbidden('Você não tem permissão para revisar ou fechar movimentações.')
+        elif not has_finance_role(request, ASSOCIATION_ROLES):
+            return HttpResponseForbidden('Você não tem permissão para classificar movimentações.')
+
     # Cria side menu
     menu_options = [
         MENU_VOLTAR,
@@ -621,9 +667,6 @@ def analise_movimentacao_view(request):
     if request.method == 'POST':
 
         if request.POST.get('return_to_review'):
-            if user_role(request) != 'presidente':
-                return JsonResponse({'error': 'Ação permitida somente ao presidente.'}, status=403)
-
             with db_transaction.atomic():
                 extrato = (
                     tbExtrato.objects.select_for_update()
@@ -724,7 +767,15 @@ def analise_movimentacao_view(request):
             # Fazer associações
             ignorados = request.POST.get('ignorados', '').split(',')  # IDs ignorados
             ignorados = [ int(id.strip()) for id in ignorados if id.strip().isdigit() ]  # Converte para inteiros e remove vazios
-            ids_duplicados = eval('{' + request.POST.get('ids_duplicados', '') + '}')
+            try:
+                ids_duplicados = parse_duplicate_ids(request.POST.get('ids_duplicados', ''))
+            except ValueError as error:
+                return HttpResponseBadRequest(str(error))
+
+            submitted_ids = request.POST.getlist('extrato_id')
+            if any(not re.fullmatch(r'[0-9]+', extrato_id) or int(extrato_id) <= 0 for extrato_id in submitted_ids):
+                return HttpResponseBadRequest('IDs de extrato inválidos.')
+
             valores_atualizados = list(ids_duplicados.values())
 
             # cria log
@@ -737,7 +788,7 @@ def analise_movimentacao_view(request):
             count_associados = 0
 
             # Salva modificações
-            for extrato_id in request.POST.getlist('extrato_id'):
+            for extrato_id in submitted_ids:
                 updated = False  # Flag para verificar se o extrato foi atualizado
                 extrato_id = int(extrato_id)
 
@@ -749,7 +800,11 @@ def analise_movimentacao_view(request):
                 if extrato_id in ids_duplicados.keys():
                     # recupera o registro original
                     id_original = ids_duplicados[extrato_id]
-                    extrato_original = tbExtrato.objects.get(id=id_original)
+                    extrato_original = get_object_or_404(
+                        tbExtrato,
+                        id=id_original,
+                        comissao_id=request.comissao,
+                    )
 
                     # duplica registro
                     extrato = tbExtrato.objects.create(
@@ -783,7 +838,11 @@ def analise_movimentacao_view(request):
                 
                 else:
                     # Atualiza o registro existente
-                    extrato = tbExtrato.objects.get(id=extrato_id)
+                    extrato = get_object_or_404(
+                        tbExtrato,
+                        id=extrato_id,
+                        comissao_id=request.comissao,
+                    )
                     
                 # Atualizar os campos modificados
                 id_transacao = f'transacao_tipo_{extrato_id}'
@@ -963,6 +1022,12 @@ def get_extrato_details(request, extrato_id):
         Retorna os detalhes de um extrato específico em formato JSON.
     """
     
+    if not has_finance_role(request):
+        return JsonResponse(
+            {'error': 'Você não tem permissão para consultar movimentações.'},
+            status=403,
+        )
+
     extrato = get_object_or_404(
         tbExtrato,
         id=extrato_id,
@@ -995,6 +1060,48 @@ def get_extrato_details(request, extrato_id):
     }
 
     return JsonResponse(data)
+
+
+@login_required()
+def view_extrato_comprovante(request, extrato_id):
+    allowed_roles = {'presidente', 'vice-presidente', 'tesoureiro', 'conselho fiscal'}
+    if not has_finance_role(request, allowed_roles):
+        return HttpResponseForbidden('Você não tem permissão para consultar comprovantes.')
+
+    comissao_id = getattr(request, 'comissao', None)
+    if not comissao_id:
+        raise Http404('Comprovante não encontrado.')
+
+    extrato = get_object_or_404(
+        tbExtrato,
+        id=extrato_id,
+        comissao_id=comissao_id,
+    )
+    media = tbMediaFiles.objects.filter(id=extrato.comprovante).first() if extrato.comprovante else None
+    if not media:
+        raise Http404('Comprovante não encontrado.')
+
+    folder = (media.folder or '').replace('\\', '/').strip('/')
+    if folder.startswith('media/'):
+        folder = folder[len('media/'):]
+    if folder != f'{comissao_id}/comprovantes':
+        raise Http404('Comprovante não encontrado.')
+
+    file_path = get_media_file_path(media)
+    extension = Path(media.new_file_name).suffix.lower()
+    if (
+        not file_path
+        or extension not in {'.pdf', '.jpg', '.jpeg'}
+        or not file_path.is_file()
+    ):
+        raise Http404('Comprovante não encontrado.')
+
+    return FileResponse(
+        file_path.open('rb'),
+        content_type='application/pdf' if extension == '.pdf' else 'image/jpeg',
+        filename=Path(media.original_file_name).name,
+        as_attachment=False,
+    )
 
 
 @login_required()
@@ -1093,8 +1200,15 @@ def upload_extrato_comprovante(request, extrato_id):
 @login_required()
 def edit_extrato_view(request):
     if request.method == 'POST':
+        if not has_finance_role(request, ASSOCIATION_ROLES):
+            return HttpResponseForbidden('Você não tem permissão para editar movimentações.')
+
         extrato_id = request.POST.get('extrato_id')
-        extrato = get_object_or_404(tbExtrato, id=extrato_id)
+        extrato = get_object_or_404(
+            tbExtrato,
+            id=extrato_id,
+            comissao_id=request.comissao,
+        )
 
         if request.method == 'POST':
             extrato.data = request.POST.get('date')
