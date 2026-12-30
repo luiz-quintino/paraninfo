@@ -1,0 +1,35 @@
+{% extends 'base.html' %}
+
+{% block title %}{% if enquete %}Editar{% else %}Incluir{% endif %} enquete - Paraninfo{% endblock %}
+
+{% block content %}
+<section class="enquetes-page enquete-editor">
+    <h2>{% if enquete %}Editar enquete{% else %}Incluir enquete{% endif %}</h2>
+    {% if form.non_field_errors %}
+        <div class="enquete-form-errors" role="alert">{{ form.non_field_errors }}</div>
+    {% endif %}
+    <form method="post">
+        {% csrf_token %}
+        {% for field in form %}
+            {% if field.field.widget.input_type == 'checkbox' %}
+                <div class="enquete-checkbox-field">
+                    {{ field }}
+                    <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                    {{ field.errors }}
+                </div>
+            {% else %}
+                <p class="enquete-form-field">
+                    {{ field.label_tag }}
+                    {{ field }}
+                    {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
+                    {{ field.errors }}
+                </p>
+            {% endif %}
+        {% endfor %}
+        <div class="action-buttons enquete-form-actions">
+            <button type="submit" class="save-button">Salvar</button>
+            <a href="{% url 'enquetes:list' %}" class="cancel-button">Cancelar</a>
+        </div>
+    </form>
+</section>
+{% endblock %}

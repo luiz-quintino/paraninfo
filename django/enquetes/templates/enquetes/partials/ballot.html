@@ -1,0 +1,29 @@
+<form method="post" action="{% url 'enquetes:vote' enquete_id=enquete.id %}" class="enquete-ballot">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <fieldset>
+        <legend>{% if enquete.multiplas_respostas %}Você pode selecionar várias respostas.{% else %}Selecione somente uma resposta.{% endif %}</legend>
+        {% for opcao in enquete.opcoes.all %}
+            <label class="enquete-option">
+                <input
+                    type="{% if enquete.multiplas_respostas %}checkbox{% else %}radio{% endif %}"
+                    name="opcoes"
+                    value="{{ opcao.id }}"
+                >
+                <span>{{ opcao.opcao }}</span>
+            </label>
+        {% endfor %}
+    </fieldset>
+    <div class="enquete-ballot-actions">
+        <button type="submit" name="action" value="vote">Enviar resposta</button>
+        <button
+            type="submit"
+            name="action"
+            value="blank"
+            onclick="return confirm('Sua resposta será registrada como voto em branco e contará como participação. Deseja continuar?');"
+        >Não quero responder a essa enquete</button>
+        {% if show_defer %}
+            <button type="submit" name="action" value="defer" class="enquete-defer-button">Responder depois</button>
+        {% endif %}
+    </div>
+</form>

@@ -1,10 +1,12 @@
 
 <ul id="menu-user-options" class="menu-user-options">
     {% if user.is_authenticated %}
+        {% if request.user_uuid %}
             <li>
-                <a href="{% url 'user_record' request.session.user_uuid %}">Registro de usuário</a>
+                <a href="{% url 'user_record' uuid=request.user_uuid %}">Registro de usuário</a>
             </li>
             <hr> <!-- Linha divisória -->
+        {% endif %}
             <li>
                 <form method="post" action="{% url 'logout' %}">
                     {% csrf_token %}

@@ -1,0 +1,398 @@
+.carousel-page {
+    margin: 0 auto;
+    max-width: 760px;
+    padding: 1rem;
+}
+
+.carousel-welcome {
+    margin-bottom: 1rem;
+    text-align: center;
+}
+
+.carousel-welcome h1 {
+    margin: 0 0 0.35rem;
+}
+
+.carousel-group-controls {
+    background: #fff;
+    margin: 0 auto 1rem;
+    text-align: center;
+}
+
+.carousel-group-count {
+    font-weight: 600;
+    margin: 0 0 0.25rem;
+}
+
+.carousel-group-navigation {
+    align-items: center;
+    display: flex;
+    gap: 0.75rem;
+    justify-content: center;
+}
+
+.carousel-viewer {
+    min-height: 18rem;
+}
+
+.carousel-card {
+    animation: carousel-fade-in 0.45s ease-in-out;
+    background: #fff;
+    border: 1px solid #ddd;
+    border-radius: 10px;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.08);
+    padding: clamp(1rem, 3vw, 1.5rem);
+}
+
+.carousel-card[hidden],
+.carousel-image[hidden] {
+    display: none;
+}
+
+.carousel-card h2 {
+    margin: 0 0 0.75rem;
+    text-align: center;
+}
+
+.carousel-image-stage {
+    align-items: center;
+    background: #f1f1f1;
+    border-radius: 6px;
+    display: flex;
+    height: 360px;
+    justify-content: center;
+    margin: 0 auto;
+    max-width: 640px;
+    overflow: hidden;
+    width: 100%;
+}
+
+.carousel-image {
+    animation: carousel-fade-in 0.5s ease-in-out;
+    height: 100%;
+    object-fit: contain;
+    width: 100%;
+}
+
+.carousel-text {
+    font-weight: 400;
+    line-height: 1.6;
+    margin: 1.25rem auto;
+    max-width: 640px;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+.carousel-text a {
+    color: #075eaa;
+    text-decoration: underline;
+}
+
+.carousel-controls,
+.carousel-dots,
+.carousel-social-actions {
+    align-items: center;
+    display: flex;
+    justify-content: center;
+}
+
+.carousel-controls {
+    gap: 1rem;
+    margin: 0.75rem 0 1rem;
+}
+
+.carousel-dots {
+    gap: 0.55rem;
+}
+
+.carousel-arrow,
+.carousel-dot,
+.carousel-like,
+.carousel-comment-toggle {
+    cursor: pointer;
+}
+
+.carousel-arrow {
+    background: transparent;
+    border: 0;
+    color: #237340;
+    font-size: 2rem;
+    line-height: 1;
+}
+
+.carousel-group-arrow {
+    color: #bd650f;
+    font-size: 1.75rem;
+    font-weight: 700;
+}
+
+.carousel-dot {
+    background: #aaa;
+    border: 0;
+    border-radius: 50%;
+    height: 0.65rem;
+    padding: 0;
+    width: 0.65rem;
+}
+
+.carousel-group-controls .carousel-dot {
+    background: #f6c58e;
+}
+
+.carousel-dot.is-current {
+    background: #218838;
+    transform: scale(1.2);
+}
+
+.carousel-group-controls .carousel-dot.is-current {
+    background: #e67e22;
+}
+
+.carousel-social-actions {
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.carousel-social-actions form {
+    align-items: center;
+    display: inline-flex;
+    gap: 0.4rem;
+    margin: 0;
+}
+
+.carousel-comment-actions {
+    align-items: center;
+    display: inline-flex;
+    gap: 0.4rem;
+}
+
+.carousel-like-icon,
+.carousel-comment-icon {
+    font-size: 1.1rem;
+    line-height: 1;
+}
+
+.carousel-like,
+.carousel-comment-toggle {
+    align-items: center;
+    appearance: none;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    color: #218838;
+    cursor: pointer;
+    display: inline-flex;
+    font-size: 1rem;
+    font-weight: 600;
+    padding: 0.35rem 0.5rem;
+}
+
+.carousel-like:focus-visible,
+.carousel-comment-toggle:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+.carousel-comment-form button {
+    background: #218838;
+    border: 0;
+    border-radius: 5px;
+    color: #fff;
+    padding: 0.6rem 1rem;
+}
+
+.carousel-like.is-liked {
+    color: #155d2a;
+}
+
+.carousel-comment-toggle {
+    color: #286a9b;
+}
+
+.carousel-like-count,
+.carousel-comment-count {
+    font-variant-numeric: tabular-nums;
+    font-weight: 400;
+}
+
+.carousel-comment-form {
+    display: grid;
+    gap: 0.5rem;
+    margin: 1rem auto;
+    max-width: 640px;
+}
+
+.carousel-comment-form[hidden] {
+    display: none;
+}
+
+.carousel-comment-form textarea {
+    min-height: 5rem;
+    resize: vertical;
+    width: 100%;
+}
+
+.carousel-comment-form button {
+    justify-self: start;
+}
+
+.carousel-feedback {
+    color: #a32121;
+    text-align: center;
+}
+
+.carousel-comments {
+    list-style: none;
+    margin: 1rem auto 0;
+    max-width: 640px;
+    padding: 0;
+}
+
+.carousel-comments li {
+    border-top: 1px solid #e2e2e2;
+    padding: 0.7rem 0;
+}
+
+.carousel-comments time {
+    color: #666;
+    display: block;
+    font-size: 0.85rem;
+}
+
+.carousel-comments p {
+    margin: 0.25rem 0 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.carousel-no-comments {
+    color: #666;
+    text-align: center;
+}
+
+.carousel-editor-form {
+    display: grid;
+    gap: 0.8rem;
+}
+
+.carousel-rich-text {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.carousel-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.carousel-toolbar button {
+    background: #f2f2f2;
+    border: 1px solid #bbb;
+    border-radius: 4px;
+    cursor: pointer;
+    min-height: 2.25rem;
+    padding: 0.4rem 0.75rem;
+}
+
+.carousel-text-editor {
+    background: #fff;
+    border: 1px solid #aaa;
+    border-radius: 4px;
+    font-weight: 400;
+    max-width: 100%;
+    min-height: 9rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    padding: 0.75rem;
+    width: 100%;
+    white-space: pre-wrap;
+}
+
+.carousel-private-field {
+    align-items: center;
+    display: flex;
+    gap: 0.5rem;
+}
+
+.carousel-private-field input {
+    width: auto;
+}
+
+.carousel-image-editor {
+    display: grid;
+    gap: 0.75rem;
+}
+
+.carousel-image-previews {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.carousel-image-preview {
+    align-items: center;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    width: 170px;
+}
+
+.carousel-image-preview img {
+    background: #eee;
+    border: 1px solid #ccc;
+    height: 130px;
+    object-fit: contain;
+    width: 100%;
+}
+
+.carousel-image-preview button {
+    background: #b42318;
+    border: 0;
+    color: white;
+    cursor: pointer;
+    height: 1.8rem;
+    width: 1.8rem;
+}
+
+.carousel-add-image-button {
+    background: #218838;
+    border: 0;
+    border-radius: 5px;
+    color: #fff;
+    cursor: pointer;
+    justify-self: start;
+    padding: 0.65rem 1rem;
+}
+
+.carousel-form-errors,
+.carousel-editor-form .errorlist {
+    color: #b42318;
+}
+
+.carousel-list tbody tr.carousel-expired-row td {
+    background-color: #eee;
+}
+
+@keyframes carousel-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@media (max-width: 640px) {
+    .carousel-image-stage {
+        height: min(60vh, 280px);
+    }
+
+    .carousel-card {
+        padding: 0.85rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .carousel-card,
+    .carousel-image {
+        animation: none;
+    }
+}

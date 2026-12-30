@@ -1,10 +1,20 @@
 from django.shortcuts import render
 from config.menus import MENU_AJUDA
-from utils import user_role
+from utils import user_display_name, user_role
+from django.shortcuts import redirect
+from carrocel.services import has_visible_carousels
+from enquetes.services import popup_enquetes
 import traceback
 
 
 def home_view(request):
+    if request.user.is_authenticated:
+        request.session['apelido'] = user_display_name(request.user)
+        request.session['user_uuid'] = request.user.last_name
+        request.session['funcao'] = user_role(request)
+        if has_visible_carousels(request):
+            return redirect('carrocel:home')
+
     # Verificar o grupo do usuário
     user_groups = request.user.groups.values_list('name', flat=True) if request.user.is_authenticated else []
     # Obter a página atual
@@ -23,30 +33,15 @@ def home_view(request):
     #     else:
     #         print(f"{req[0]}: {req[1]}")
 
-    if request.user.is_authenticated:
-        # Divide o nome em partes e define o apelido
-        name_parts = request.user.first_name.split(" ")
-        if len(name_parts[0]) < 5 and len(name_parts) > 1:
-            apelido = f"{name_parts[0]} {name_parts[1]}"
-        else:
-            apelido = name_parts[0]
-
-        # Armazena o apelido e o UUID na sessão
-        request.session['apelido'] = apelido
-        request.session['user_uuid'] = request.user.last_name
-        request.session['funcao'] = user_role(request)
-
-        fields = ['COMPUTERNAME', 'HOMEPATH', 'LANG', 'LOGONSERVER', 'OS', 'USERDOMAIN', 'USERNAME', 'HTTP_HOST']
-        # for field in fields:
-            # print(f"Valor do campo {field}: {getattr(request.user, field, 'Campo não encontrado')}")
-
-    else:
+    if not request.user.is_authenticated:
         # Define valores padrão para usuários não autenticados
         request.session['apelido'] = "Entrar"
 
     # Passar as opções do menu no contexto
     context = {
         'menu_options': menu_options,
+        'poll_popup_queue': popup_enquetes(request),
+        'show_enquete_messages': True,
     }
 
     # Passa a variável is_admin para o template

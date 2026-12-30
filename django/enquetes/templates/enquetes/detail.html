@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ enquete.titulo }} - Paraninfo{% endblock %}
+
+{% block content %}
+<section class="enquetes-page enquete-detail">
+    <h2>{{ enquete.titulo }}</h2>
+    <p>{{ enquete.descricao }}</p>
+    <p class="enquete-meta">
+        Votação:
+        {% if enquete.is_open_now %}aberta{% elif enquete.results_available %}encerrada{% else %}ainda não iniciada{% endif %}
+    </p>
+
+    {% if enquete.can_vote %}
+        <!-- <h3>{% if enquete.multiplas_respostas %}Selecione uma ou mais opções{% else %}Escolha apenas uma opção{% endif %}</h3> -->
+        {% include 'enquetes/partials/ballot.html' with enquete=enquete show_defer=False next_url=request.get_full_path %}
+    {% elif has_voted %}
+        <p>Seu voto já foi registrado.</p>
+    {% elif not enquete.is_open_now and not enquete.results_available %}
+        <p>A votação ainda não está disponível.</p>
+    {% endif %}
+
+    {% if enquete.results_available %}
+        <button
+            type="button"
+            class="enquete-result-button"
+            data-enquete-results="{% url 'enquetes:results' enquete_id=enquete.id %}"
+        >Ver resultado</button>
+    {% endif %}
+</section>
+
+<div class="enquete-results-modal" data-enquete-modal hidden>
+    <section class="enquete-results-dialog" role="dialog" aria-modal="true" aria-labelledby="enquete-results-title">
+        <button type="button" class="enquete-modal-close" data-enquete-close aria-label="Fechar resultado">&times;</button>
+        <h2 id="enquete-results-title" data-enquete-title>Resultado</h2>
+        <p data-enquete-description></p>
+        <p class="enquete-percentage-note" data-enquete-percentage-note></p>
+        <div class="enquete-chart" data-enquete-chart></div>
+        <div class="enquete-chart-legend" data-enquete-legend></div>
+        <p class="enquete-results-error" data-enquete-error role="alert"></p>
+    </section>
+</div>
+{% endblock %}

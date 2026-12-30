@@ -1,11 +1,60 @@
 import pandas as pd
 import regex as re
 from datetime import datetime
+from io import BytesIO
+from openpyxl import Workbook
+from openpyxl.styles import Font
+from django.http import HttpResponse
 from home.models import lstPagina, tbLog, tbSessao
 from users.models import tbAssociados
 from django.contrib.auth.models import User, Group
 from config.constants import ATIVO
 import os, traceback
+
+
+def can_export_excel(request) -> bool:
+    return user_role(request) in {
+        'secretario', 'presidente', 'vice-presidente', 'tesoureiro',
+    } or is_admin(request)
+
+
+def add_excel_export_menu_option(request, menu_options):
+    if can_export_excel(request):
+        query = request.GET.copy()
+        query['export'] = 'excel'
+        menu_options.append({
+            'name': 'Exportar para Excel',
+            'url': f'{request.path}?{query.urlencode()}',
+            'color': "#fab5bc",
+        })
+
+
+def excel_response(filename, sheet_title, headers, rows):
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = sheet_title[:31]
+    worksheet.append(headers)
+    for cell in worksheet[1]:
+        cell.font = Font(bold=True)
+
+    for row in rows:
+        worksheet.append(row)
+        for cell, value in zip(worksheet[worksheet.max_row], row):
+            if isinstance(value, str):
+                cell.data_type = 's'
+
+    worksheet.freeze_panes = 'A2'
+    worksheet.auto_filter.ref = worksheet.dimensions
+
+    output = BytesIO()
+    workbook.save(output)
+    response = HttpResponse(
+        output.getvalue(),
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    return response
+
 
 def save_erro_log(request, error: dict):
     """
@@ -76,6 +125,16 @@ def user_role(request) -> str:
     # if is_admin(request):
     user_ = tbAssociados.objects.filter(uuid=uuid).first()
     return user_.tipo.lower()
+
+
+def user_display_name(user) -> str:
+    name_parts = (user.first_name or '').split()
+    if not name_parts:
+        return user.get_username()
+    if len(name_parts[0]) < 5 and len(name_parts) > 1:
+        return f'{name_parts[0]} {name_parts[1]}'
+    return name_parts[0]
+
 
 def convert_date(date_str) -> str:
     date = ""

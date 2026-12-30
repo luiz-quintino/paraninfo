@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+
+{% block title %}Gerenciar carroceis - Paraninfo{% endblock %}
+
+{% block content %}
+<div class="container carousel-list">
+    <h2>Carroceis da comissão</h2>
+    <table class="table_big_list_simple">
+        <thead>
+            <tr>
+                <th>Data</th>
+                <th>Título</th>
+                <th>Início</th>
+                <th>Validade</th>
+                <th>Privado</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for carousel in carousels %}
+                <tr{% if carousel.is_expired %} class="carousel-expired-row"{% endif %}>
+                    <td><a href="{% url 'carrocel:edit' carrocel_id=carousel.id %}">{{ carousel.data|date:"d/m/Y" }}</a></td>
+                    <td><a href="{% url 'carrocel:edit' carrocel_id=carousel.id %}">{{ carousel.titulo }}</a></td>
+                    <td><a href="{% url 'carrocel:edit' carrocel_id=carousel.id %}">{{ carousel.inicio|date:"d/m/Y H:i" }}</a></td>
+                    <td><a href="{% url 'carrocel:edit' carrocel_id=carousel.id %}">{{ carousel.validade|date:"d/m/Y H:i" }}</a></td>
+                    <td><a href="{% url 'carrocel:edit' carrocel_id=carousel.id %}">{% if carousel.privado %}Sim{% else %}Não{% endif %}</a></td>
+                </tr>
+            {% empty %}
+                <tr><td colspan="5">Nenhum carrocel cadastrado.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

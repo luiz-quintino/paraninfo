@@ -22,6 +22,8 @@
     <link rel="stylesheet" href="{% static 'popup_message.css' %}">
     <link rel="stylesheet" href="{% static 'products.css' %}">
     <link rel="stylesheet" href="{% static 'email.css' %}">
+    <link rel="stylesheet" href="{% static 'carrocel.css' %}?v=6">
+    <link rel="stylesheet" href="{% static 'enquetes.css' %}?v=5">
     
     
     <link rel="icon" href="{% static 'capello.svg' %}" type="image/x-icon">
@@ -31,6 +33,7 @@
     <script src="{% static 'menu_side.js' %}?v=2" defer></script>
     <script src="{% static 'popup_message.js' %}" defer></script>
     <script src="{% static 'util.js' %}" defer></script>
+    <script src="{% static 'enquetes.js' %}?v=2" defer></script>
 </head>
 
 <body>
@@ -72,5 +75,15 @@
             {% include 'partials/footer.html' %}
         </div>
     </div>
+    {% if show_enquete_messages and messages %}
+        <div class="site-enquete-messages" role="status" aria-live="polite">
+            {% for message in messages %}
+                <div class="site-enquete-message {{ message.tags }}">{{ message }}</div>
+            {% endfor %}
+        </div>
+    {% endif %}
+    {% if poll_popup_queue %}
+        {% include 'enquetes/partials/login_popup.html' with enquete=poll_popup_queue.0 %}
+    {% endif %}
 </body>
 </html>

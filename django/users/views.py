@@ -31,7 +31,16 @@ from users.models import (
 from products.models import tbCompra
 from home.models import tbLog
 from paraninfo_admin.models import tbComissao
-from utils import convert_date, save_log, is_admin, is_app_admin, user_role
+from utils import (
+    add_excel_export_menu_option,
+    can_export_excel,
+    convert_date,
+    excel_response,
+    save_log,
+    is_admin,
+    is_app_admin,
+    user_role,
+)
 from django.core.files.storage import FileSystemStorage
 from django.core.files.storage import default_storage
 from django.db import DatabaseError, IntegrityError, transaction as db_transaction
@@ -838,6 +847,10 @@ def user_list_view(request):
 
 @login_required()
 def user_list(request):
+    exporting_excel = request.GET.get('export') == 'excel'
+    if exporting_excel and not can_export_excel(request):
+        raise PermissionDenied
+
     user_groups = request.user.groups.values_list('name', flat=True) if request.user.is_authenticated else []
     menu_options = [MENU_VOLTAR]
 
@@ -910,6 +923,53 @@ def user_list(request):
     if user_role(request) in {'presidente', 'vice-presidente', 'tesoureiro', 'fiscal'}:
         menu_options.append(MENU_USERS_PAGAMENTOS)
 
+    add_excel_export_menu_option(request, menu_options)
+    if exporting_excel:
+        headers = [
+            'Código de pagamento',
+            'Código do Associado',
+            'Nome do Responsável',
+            'Aluno',
+            'Nome de Guerra',
+            'Situação',
+        ]
+        if appa > 0:
+            headers.extend(['Compras', 'Acesso'])
+        if appa == 2:
+            headers.append('Comissão')
+
+        rows = []
+        for associado in associados:
+            row = [
+                associado.codigo_pagamento,
+                associado.codigo_associado,
+                associado.nome_responsavel,
+                associado.aluno,
+                associado.nome_de_guerra,
+                associado.situacao,
+            ]
+            if appa > 0:
+                access = ' / '.join(
+                    label for label, present in (
+                        ('Email', associado.user_has_email),
+                        ('Senha', associado.user_has_password),
+                    ) if present
+                )
+                row.extend([
+                    associado.products_count,
+                    access,
+                ])
+            if appa == 2:
+                row.append(associado.comissao)
+            rows.append(row)
+
+        return excel_response(
+            'lista_usuarios.xlsx',
+            'Usuários',
+            headers,
+            rows,
+        )
+
     # Paginação: 10 registros por página
     paginator = Paginator(associados, 10)
     page_number = request.GET.get('page')
@@ -928,8 +988,11 @@ def user_list(request):
 
 @login_required()
 def user_payments(request):
-    allowed_roles = {'presidente', 'vice-presidente', 'tesoureiro', 'fiscal'}
-    if user_role(request) not in allowed_roles:
+    allowed_roles = {'secretario', 'presidente', 'vice-presidente', 'tesoureiro', 'fiscal'}
+    if user_role(request) not in allowed_roles and not is_admin(request):
+        raise PermissionDenied
+    exporting_excel = request.GET.get('export') == 'excel'
+    if exporting_excel and not can_export_excel(request):
         raise PermissionDenied
 
     today = date.today()
@@ -946,10 +1009,40 @@ def user_payments(request):
             'total_paid': summary['total_paid'],
             'total_debit': summary['total_debit'],
             'total_received': summary['total_received'],
+            'difference': summary['total_paid'] - summary['total_debit'] + summary['total_received'],
         })
 
+    menu_options = [MENU_VOLTAR]
+    add_excel_export_menu_option(request, menu_options)
+    if exporting_excel:
+        return excel_response(
+            'pagamentos_associados.xlsx',
+            'Pagamentos',
+            [
+                'Código de pagamento',
+                'Código do associado',
+                'Nome do responsável',
+                'Total pago',
+                'Total débito',
+                'Total recebido',
+                'Diferença',
+            ],
+            (
+                [
+                    row['associado'].codigo_pagamento,
+                    row['associado'].codigo_associado,
+                    row['associado'].nome_responsavel,
+                    row['total_paid'],
+                    row['total_debit'],
+                    row['total_received'],
+                    row['difference'],
+                ]
+                for row in payment_rows
+            ),
+        )
+
     return render(request, 'users/user_payments.html', {
-        'menu_options': [MENU_VOLTAR],
+        'menu_options': menu_options,
         'payment_rows': payment_rows,
     })
 

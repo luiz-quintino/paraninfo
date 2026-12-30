@@ -15,7 +15,15 @@ from pathlib import Path
 from django.urls import reverse
 
 from config.constants import MONTHS
-from utils import save_log, is_admin, is_app_admin, user_role
+from utils import (
+    add_excel_export_menu_option,
+    can_export_excel,
+    excel_response,
+    save_log,
+    is_admin,
+    is_app_admin,
+    user_role,
+)
 from .services.balance_calc import user_balance
 from closing_jobs.models import BalanceClosingJob
 from closing_jobs.services import enqueue_balance_closing
@@ -419,6 +427,10 @@ def balance_extract_view(request):
     """
         Render the balance view.
     """
+    exporting_excel = request.GET.get('export') == 'excel'
+    if exporting_excel and not can_export_excel(request):
+        raise PermissionDenied
+
     message = {'type': 'info', 'text': '', 'title': 'Extrato de movimentações', 'function': ''}
     is_admin_user = is_admin(request)
     menu_options = [
@@ -431,6 +443,7 @@ def balance_extract_view(request):
 
     if user_role(request) in ['presidente', 'vice-presidente', 'tesoureiro'] or is_app_admin(request):
         menu_options.append(MENU_CONTABILIDADE_FECHAR_BALANCO)
+    add_excel_export_menu_option(request, menu_options)
     
     comissao_id = request.comissao if request.comissao else 1
     extratos = tbExtrato.objects.filter(comissao_id=comissao_id)
@@ -519,6 +532,36 @@ def balance_extract_view(request):
     ).first()
 
     fechamento = f'nº {comissao.sequence} referente a {comissao.mes}/{comissao.ano}'
+
+    if exporting_excel:
+        headers = [
+            'Índice',
+            'Data',
+            'Histórico',
+            'Crédito',
+            'Débito',
+            'Tipo de Transação',
+            'Código de pagamento',
+            'Anexo',
+        ]
+        if is_admin_user:
+            headers.append('Status')
+        rows = []
+        for extrato in extrato_list:
+            row = [
+                extrato['indice'],
+                extrato['data'],
+                extrato['historico'],
+                extrato['credito'],
+                extrato['debito'],
+                extrato['transacao_key'],
+                extrato['codigo_pagamento'],
+                'Sim' if extrato['comprovante'] and extrato['comprovante'] > 0 else '',
+            ]
+            if is_admin_user:
+                row.append(extrato['status'])
+            rows.append(row)
+        return excel_response('extrato_movimentacoes.xlsx', 'Extrato', headers, rows)
     
     context = {
         'menu_options': menu_options,
@@ -537,6 +580,10 @@ def balance_extract_view(request):
 @login_required()
 def balance_overview(request):
     """Exibe as transações mensais de uma comissão em modo somente leitura."""
+    exporting_excel = request.GET.get('export') == 'excel'
+    if exporting_excel and not can_export_excel(request):
+        raise PermissionDenied
+
     message = {'type': 'info', 'text': '', 'title': 'Resumo de operações mensais', 'function': ''}
     
     menu_options = [
@@ -548,6 +595,7 @@ def balance_overview(request):
     ]
 
     menu_options.append(menu_url(MENU_BALANCE_MY, url=reverse('balance:balance_my', kwargs={'usuario': request.user_uuid})))
+    add_excel_export_menu_option(request, menu_options)
 
     # if user_role(request) in ['presidente', 'vice-presidente', 'tesoureiro'] or is_app_admin(request):
     #     menu_options.append(MENU_CONTABILIDADE_FECHAR_BALANCO)
@@ -681,6 +729,21 @@ def balance_overview(request):
             }
             for item in selected_transactions
         ]
+
+    if exporting_excel:
+        return excel_response(
+            'resumo_operacoes.xlsx',
+            'Resumo de operações',
+            ['Data', 'Transação', 'Valor'],
+            (
+                [
+                    row['data'] if row['data'] else ('Totais' if show_totals else ''),
+                    row['transacao_id'],
+                    row['valor'],
+                ]
+                for row in transaction_rows
+            ),
+        )
 
     context = {
         'message': message,

@@ -1,0 +1,117 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Carrocel - Paraninfo{% endblock %}
+
+{% block content %}
+<div class="carousel-page">
+    <header class="carousel-welcome">
+        <h1>Bem-vindo, {{ apelido }}!</h1>
+        <p>Você está logado em <strong>{{ comissao_title }}</strong> como {{ funcao }}.</p>
+    </header>
+
+    <main class="carousel-viewer" data-carousel-viewer>
+        {% for item in carousel_items %}
+            <article
+                class="carousel-card"
+                data-carousel-card
+                data-like-url="{{ item.like_url }}"
+                data-comment-url="{{ item.comment_url }}"
+                {% if not forloop.first %}hidden{% endif %}
+            >
+                {% if carousel_items|length > 1 %}
+                    <nav class="carousel-group-controls" data-carousel-group-controls aria-label="Navegação entre carroceis">
+                        <p class="carousel-group-count" data-carousel-count>
+                            Carrocel 1 de {{ carousel_items|length }}
+                        </p>
+                        <div class="carousel-group-navigation">
+                            <button type="button" class="carousel-arrow carousel-group-arrow" data-carousel-group-previous aria-label="Carrocel anterior">«</button>
+                            <div class="carousel-dots">
+                                {% for carousel_item in carousel_items %}
+                                    <button
+                                        type="button"
+                                        class="carousel-dot carousel-group-dot{% if forloop.first %} is-current{% endif %}"
+                                        data-carousel-group-dot
+                                        aria-label="Carrocel {{ forloop.counter }}: {{ carousel_item.titulo }}"
+                                        aria-current="{% if forloop.first %}true{% else %}false{% endif %}"
+                                    ></button>
+                                {% endfor %}
+                            </div>
+                            <button type="button" class="carousel-arrow carousel-group-arrow" data-carousel-group-next aria-label="Próximo carrocel">»</button>
+                        </div>
+                    </nav>
+                {% endif %}
+
+                <h2>{{ item.titulo }}</h2>
+
+                <div class="carousel-image-stage">
+                    {% for image in item.images %}
+                        <img
+                            class="carousel-image"
+                            src="{{ image.url }}"
+                            alt="{{ image.alt }}"
+                            data-carousel-image
+                            {% if not forloop.first %}hidden{% endif %}
+                        >
+                    {% endfor %}
+                </div>
+
+                <div class="carousel-text">{{ item.texto_html|safe }}</div>
+
+                <div class="carousel-controls" aria-label="Navegação das imagens">
+                    <button type="button" class="carousel-arrow" data-carousel-previous aria-label="Imagem anterior">‹</button>
+                    <div class="carousel-dots">
+                        {% for image in item.images %}
+                            <button
+                                type="button"
+                                class="carousel-dot{% if forloop.first %} is-current{% endif %}"
+                                data-carousel-dot
+                                aria-label="Exibir imagem {{ forloop.counter }}"
+                                aria-current="{% if forloop.first %}true{% else %}false{% endif %}"
+                            ></button>
+                        {% endfor %}
+                    </div>
+                    <button type="button" class="carousel-arrow" data-carousel-next aria-label="Próxima imagem">›</button>
+                </div>
+
+                <div class="carousel-social-actions">
+                    <form data-like-form>
+                        {% csrf_token %}
+                        <span class="carousel-like-icon" aria-hidden="true">♥</span>
+                        <button type="submit" class="carousel-like{% if item.liked %} is-liked{% endif %}" aria-pressed="{{ item.liked|yesno:'true,false' }}">
+                            Curtir
+                        </button>
+                        <span class="carousel-like-count" data-like-count>{{ item.likes }}</span>
+                    </form>
+                    <div class="carousel-comment-actions">
+                        <span class="carousel-comment-icon" aria-hidden="true">💬</span>
+                        <button type="button" class="carousel-comment-toggle" data-comment-toggle>Comentar</button>
+                        <span class="carousel-comment-count" data-comment-count>{{ item.comments|length }}</span>
+                    </div>
+                </div>
+
+                <form class="carousel-comment-form" data-comment-form hidden>
+                    {% csrf_token %}
+                    <label for="comment-{{ item.id }}">Seu comentário</label>
+                    <textarea id="comment-{{ item.id }}" name="comentario" maxlength="255" required></textarea>
+                    <button type="submit">Enviar comentário</button>
+                </form>
+                <p class="carousel-feedback" data-carousel-feedback aria-live="polite"></p>
+
+                <ul class="carousel-comments" data-carousel-comments>
+                    {% for comment in item.comments %}
+                        <li>
+                            <time>{{ comment.data }}</time>
+                            <strong>{{ comment.name }}</strong>
+                            <p>{{ comment.text }}</p>
+                        </li>
+                    {% empty %}
+                        <li class="carousel-no-comments">Ainda não há comentários.</li>
+                    {% endfor %}
+                </ul>
+            </article>
+        {% endfor %}
+    </main>
+</div>
+<script src="{% static 'carrocel.js' %}?v=4" defer></script>
+{% endblock %}

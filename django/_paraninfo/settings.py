@@ -57,6 +57,8 @@ INSTALLED_APPS = [
     "closing_jobs",
     "products",
     "certificate",
+    "carrocel",
+    "enquetes",
 ]
 
 MIDDLEWARE = [
@@ -85,6 +87,7 @@ TEMPLATES = [
             BASE_DIR / "transaction/templates",
             BASE_DIR / "balance/templates",
             BASE_DIR / "products/templates",
+            BASE_DIR / "carrocel/templates",
                 ],  # Diretório para templates personalizados
         "APP_DIRS": True,
         "OPTIONS": {

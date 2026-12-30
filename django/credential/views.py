@@ -21,4 +21,8 @@ class CustomLoginView(LoginView):
     def get_success_url(self):
         return reverse('home')
 
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        self.request.session.pop('enquete_popup_adiadas', None)
+        return response
 

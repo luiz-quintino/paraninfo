@@ -24,9 +24,15 @@ urlpatterns = [
     path('balance/', include('balance.urls', namespace='balance')),  # Inclui as URLs do app contabilidade
     path('balance-closing-jobs/', include('closing_jobs.urls', namespace='closing_jobs')),
     path('products/', include('products.urls')),
+    path('carrocel/', include('carrocel.urls', namespace='carrocel')),
+    path('enquetes/', include('enquetes.urls', namespace='enquetes')),
     path('certificate/', include('certificate.urls')),
     re_path(
         r'^media/[0-9]+/(?:comprovantes|documentos)(?:/|$)',
+        private_media_not_found,
+    ),
+    re_path(
+        r'^media/[0-9]+/img/carrocel_[^/]+$',
         private_media_not_found,
     ),
 

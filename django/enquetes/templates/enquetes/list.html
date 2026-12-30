@@ -1,0 +1,68 @@
+{% extends 'base.html' %}
+
+{% block title %}Enquetes - Paraninfo{% endblock %}
+
+{% block content %}
+<section class="enquetes-page">
+    <h2>Enquetes</h2>
+    <div class="enquetes-table-wrapper">
+        <table class="table_big_list_simple enquetes-table">
+            <thead>
+                <tr>
+                    <th>Data</th>
+                    <th>Título</th>
+                    <th>Início</th>
+                    <th>Validade</th>
+                    <th>Aberta</th>
+                    <th>Encerrada</th>
+                    <th>Resultado</th>
+                    {% if is_staff %}<th>Ações</th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for enquete in enquetes %}
+                    <tr{% if enquete.is_closed %} class="enquete-closed-row"{% endif %}>
+                        <td data-label="Data">{{ enquete.data|date:"d/m/Y" }}</td>
+                        <td data-label="Título"><a href="{% url 'enquetes:detail' enquete_id=enquete.id %}">{{ enquete.titulo }}</a></td>
+                        <td data-label="Início">{{ enquete.inicio|date:"d/m/Y H:i" }}</td>
+                        <td data-label="Validade">{{ enquete.fim|date:"d/m/Y H:i" }}</td>
+                        <td data-label="Aberta">{% if enquete.is_open_now %}Sim{% else %}Não{% endif %}</td>
+                        <td data-label="Encerrada">{% if enquete.is_closed %}Sim{% else %}Não{% endif %}</td>
+                        <td data-label="Resultado">
+                            <button
+                                type="button"
+                                class="enquete-result-button"
+                                data-enquete-results="{% url 'enquetes:results' enquete_id=enquete.id %}"
+                                {% if not enquete.results_available %}disabled{% endif %}
+                            >Resultado</button>
+                        </td>
+                        {% if is_staff %}
+                            <td data-label="Ações">
+                                {% if enquete.can_edit %}
+                                    <a class="enquete-edit-button" href="{% url 'enquetes:edit' enquete_id=enquete.id %}">Editar</a>
+                                {% else %}
+                                    <span title="A enquete possui votos registrados">Bloqueada</span>
+                                {% endif %}
+                            </td>
+                        {% endif %}
+                    </tr>
+                {% empty %}
+                    <tr><td colspan="{% if is_staff %}8{% else %}7{% endif %}">Nenhuma enquete disponível.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<div class="enquete-results-modal" data-enquete-modal hidden>
+    <section class="enquete-results-dialog" role="dialog" aria-modal="true" aria-labelledby="enquete-results-title">
+        <button type="button" class="enquete-modal-close" data-enquete-close aria-label="Fechar resultado">&times;</button>
+        <h2 id="enquete-results-title" data-enquete-title>Resultado</h2>
+        <p data-enquete-description></p>
+        <p class="enquete-percentage-note" data-enquete-percentage-note></p>
+        <div class="enquete-chart" data-enquete-chart></div>
+        <div class="enquete-chart-legend" data-enquete-legend></div>
+        <p class="enquete-results-error" data-enquete-error role="alert"></p>
+    </section>
+</div>
+{% endblock %}

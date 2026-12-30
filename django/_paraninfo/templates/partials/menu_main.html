@@ -9,6 +9,8 @@
 
             <li><a href="{% url 'products:products' %}">Produtos</a></li>
             
+            <li><a href="{% url 'enquetes:list' %}">Enquetes</a></li>
+
             <hr> <!-- Linha divisória -->
             
             {% if request.is_admin %}
@@ -31,6 +33,7 @@
             {% if request.is_admin %}
                 <!-- <li><a href="{% url 'login' %}">Configurações</a></li>  -->
                 <li><a href="{% url 'email' %}">Enviar email</a></li> 
+                <li><a href="{% url 'carrocel:list' %}">Carrocel</a></li>
             {% endif %}
 
             {% if request.is_sys_admin %}

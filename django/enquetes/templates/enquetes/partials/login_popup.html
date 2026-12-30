@@ -1,0 +1,7 @@
+<div class="enquete-login-overlay">
+    <section class="enquete-login-popup" role="dialog" aria-modal="true" aria-labelledby="enquete-popup-title">
+        <h2 id="enquete-popup-title">{{ enquete.titulo }}</h2>
+        <p>{{ enquete.descricao }}</p>
+        {% include 'enquetes/partials/ballot.html' with enquete=enquete show_defer=True next_url=request.get_full_path %}
+    </section>
+</div>

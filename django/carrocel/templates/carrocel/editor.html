@@ -1,0 +1,72 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}{% if carousel %}Editar{% else %}Incluir{% endif %} carrocel - Paraninfo{% endblock %}
+
+{% block content %}
+<div class="container carousel-editor-page">
+    <h2>{% if carousel %}Editar carrocel{% else %}Incluir carrocel{% endif %}</h2>
+    <form method="post" enctype="multipart/form-data" class="carousel-editor-form">
+        {% csrf_token %}
+        {% if form.non_field_errors %}
+            <div class="carousel-form-errors">{{ form.non_field_errors }}</div>
+        {% endif %}
+
+        <div class="form-group">
+            <label for="{{ form.titulo.id_for_label }}">Título</label>
+            {{ form.titulo }}
+            {{ form.titulo.errors }}
+        </div>
+
+        <div class="form-group carousel-rich-text">
+            <label for="carousel-text-editor">Texto</label>
+            <div class="carousel-toolbar" role="toolbar" aria-label="Formatação do texto">
+                <button type="button" data-format="bold" aria-label="Negrito"><strong>N</strong></button>
+                <button type="button" data-format="italic" aria-label="Itálico"><em>I</em></button>
+                <button type="button" data-format="underline" aria-label="Sublinhado"><u>S</u></button>
+                <button type="button" data-format="link">Inserir link</button>
+            </div>
+            <div id="carousel-text-editor" class="carousel-text-editor" contenteditable="true" role="textbox" aria-multiline="true">{{ text_html|safe }}</div>
+            {{ form.texto }}
+            {{ form.texto.errors }}
+        </div>
+
+        <div class="form-group">
+            <label for="{{ form.inicio.id_for_label }}">Data e hora de início</label>
+            {{ form.inicio }}
+            {{ form.inicio.errors }}
+        </div>
+        <div class="form-group">
+            <label for="{{ form.validade.id_for_label }}">Data e hora de validade</label>
+            {{ form.validade }}
+            {{ form.validade.errors }}
+        </div>
+        <div class="form-group carousel-private-field">
+            {{ form.privado }}
+            <label for="{{ form.privado.id_for_label }}">Privado (visível para staff/admin da comissão)</label>
+            {{ form.privado.errors }}
+        </div>
+
+        <section class="carousel-image-editor">
+            <label for="carousel-image-input">Imagens (JPG, PNG ou WEBP; até 10 imagens e 10 MB por imagem)</label>
+            <button type="button" class="carousel-add-image-button" id="add-carousel-images">Adicionar imagem</button>
+            <input id="carousel-image-input" type="file" name="images" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple hidden>
+            <div class="carousel-image-previews" data-carousel-image-previews>
+                {% for image in existing_images %}
+                    <div class="carousel-image-preview" data-existing-image>
+                        <img src="{{ image.url }}" alt="Imagem existente do carrocel">
+                        <input type="hidden" name="keep_image_ids" value="{{ image.id }}">
+                        <button type="button" data-remove-existing-image aria-label="Remover imagem">X</button>
+                    </div>
+                {% endfor %}
+            </div>
+        </section>
+
+        <div class="action-buttons">
+            <button type="submit" class="save-button">Salvar carrocel</button>
+            <a href="{% url 'carrocel:list' %}" class="back-button">Cancelar</a>
+        </div>
+    </form>
+</div>
+<script src="{% static 'carrocel_editor.js' %}" defer></script>
+{% endblock %}

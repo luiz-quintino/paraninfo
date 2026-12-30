@@ -1,5 +1,6 @@
 from datetime import date
 from contextlib import nullcontext
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
@@ -9,7 +10,9 @@ from django.http import Http404
 from django.template.loader import get_template
 from django.test import RequestFactory, SimpleTestCase
 from django.urls import reverse
+from openpyxl import load_workbook
 
+from utils import add_excel_export_menu_option, can_export_excel, excel_response
 from .models import tbAssociados
 from .views import (
     _copy_guest_documents,
@@ -283,3 +286,56 @@ class AssociateDocumentTests(SimpleTestCase):
 
         self.assertIs(response, expected_response)
         file_response.assert_called_once_with(associated, document.arquivo)
+
+
+class ExcelExportUtilityTests(SimpleTestCase):
+    @patch('utils.is_admin', return_value=False)
+    @patch('utils.user_role', return_value='fiscal')
+    def test_fiscal_cannot_export_excel(self, _user_role, _is_admin):
+        self.assertFalse(can_export_excel(RequestFactory().get('/')))
+
+    @patch('utils.is_admin', return_value=False)
+    @patch('utils.user_role', return_value='secretario')
+    def test_secretary_can_export_excel(self, _user_role, _is_admin):
+        self.assertTrue(can_export_excel(RequestFactory().get('/')))
+
+    def test_excel_response_creates_a_valid_workbook_and_keeps_formula_text_as_text(self):
+        response = excel_response(
+            'export.xlsx',
+            'Exportação',
+            ['Descrição', 'Valor'],
+            [['=1+1', 12.5]],
+        )
+
+        self.assertEqual(
+            response['Content-Type'],
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        workbook = load_workbook(BytesIO(response.content), data_only=False)
+        worksheet = workbook.active
+        self.assertEqual(worksheet.title, 'Exportação')
+        self.assertEqual(worksheet['A1'].value, 'Descrição')
+        self.assertEqual(worksheet['A2'].value, '=1+1')
+        self.assertEqual(worksheet['A2'].data_type, 's')
+        self.assertEqual(worksheet['B2'].value, 12.5)
+        self.assertEqual(worksheet.freeze_panes, 'A2')
+
+    @patch('utils.can_export_excel', return_value=True)
+    def test_export_menu_option_preserves_current_filters(self, _can_export):
+        request = RequestFactory().get('/users/user-list/?search=ana&page=3')
+        menu_options = []
+
+        add_excel_export_menu_option(request, menu_options)
+
+        self.assertEqual(menu_options[0]['name'], 'Exportar para Excel')
+        self.assertIn('search=ana', menu_options[0]['url'])
+        self.assertIn('page=3', menu_options[0]['url'])
+        self.assertIn('export=excel', menu_options[0]['url'])
+
+    @patch('utils.can_export_excel', return_value=False)
+    def test_export_menu_option_is_omitted_for_unauthorized_role(self, _can_export):
+        menu_options = []
+
+        add_excel_export_menu_option(RequestFactory().get('/users/user-list/'), menu_options)
+
+        self.assertEqual(menu_options, [])

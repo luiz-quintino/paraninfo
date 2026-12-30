@@ -15,6 +15,7 @@
                 <th>Total pago</th>
                 <th>Total débito</th>
                 <th>Total recebido</th>
+                <th>Diferença</th>
             </tr>
         </thead>
         <tbody>
@@ -26,6 +27,10 @@
                     <td data-label="Total pago" style="color: #175cd3;">R$ {{ row.total_paid|floatformat:2 }}</td>
                     <td data-label="Total débito" style="color: #d92d20;">R$ {{ row.total_debit|floatformat:2 }}</td>
                     <td data-label="Total recebido">R$ {{ row.total_received|floatformat:2 }}</td>
+                    <!-- vermelho para valor negativo e azul para valor positivo -->
+                    <td data-label="Diferença" style="color: {% if row.difference < 0 %}#d92d20{% else %}#175cd3{% endif %};">
+                        R$ {{ row.difference|floatformat:2 }}
+                    </td>
                 </tr>
             {% empty %}
                 <tr>
