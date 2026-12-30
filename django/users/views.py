@@ -7,6 +7,7 @@ from django.contrib.auth.decorators import user_passes_test
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
 from django.core.exceptions import PermissionDenied
 from django.contrib.auth.models import User, Group
 from django.contrib.auth.views import LoginView
@@ -15,17 +16,25 @@ from django.core.validators import validate_email
 from django.core.exceptions import ValidationError
 from email.utils import formataddr, parseaddr
 import uuid as uuid_generate # Certifique-se de que o módulo uuid está importado corretamente
-from django.utils.timezone import localtime, get_current_timezone, timezone, now
+from django.utils.timezone import localtime, get_current_timezone, localdate, timezone, now
 from datetime import timedelta, datetime
 from django.urls import reverse
-from users.models import tbAssociados, tbAssociadosListView, tbAssociadosCredentials, tbConvidado, lstTipoAssociado, lstSituacao
+from users.models import (
+    tbAssociados,
+    tbAssociadosListView,
+    tbAssociadosCredentials,
+    tbConvidado,
+    tbDocumentos,
+    lstTipoAssociado,
+    lstSituacao,
+)
 from products.models import tbCompra
 from home.models import tbLog
 from paraninfo_admin.models import tbComissao
 from utils import convert_date, save_log, is_admin, is_app_admin, user_role
 from django.core.files.storage import FileSystemStorage
 from django.core.files.storage import default_storage
-from django.db import IntegrityError, transaction as db_transaction
+from django.db import DatabaseError, IntegrityError, transaction as db_transaction
 from django.db.models import Count, Exists, OuterRef, Q
 from django.db.models.functions import Collate
 from config.menus import menu_url,  MENU_USERS_INCLUIR_USUARIO, \
@@ -459,7 +468,34 @@ def pdf_viewer(request, uuid, document_key):
 
 
 def user_document_view(request, uuid, document_key):
-    """Exibe um anexo JPG ou PDF após validar o acesso."""
+    """Exibe um documento lógico da ficha ou de um convidado pendente."""
+    associated, guest, record = _get_accessible_document_owner(request, uuid)
+
+    document_description = {
+        'identity': 'identidade',
+        'address': 'endereco',
+    }.get(document_key)
+    if not document_description:
+        raise Http404('Documento não encontrado.')
+
+    if associated:
+        document = tbDocumentos.objects.filter(
+            associado=associated,
+            descricao=document_description,
+            ativo=True,
+        ).order_by('-id').first()
+        filename = document.arquivo if document else ''
+    else:
+        guest_document_field = {
+            'identidade': 'foto_identidade',
+            'endereco': 'foto_endereco',
+        }[document_description]
+        filename = getattr(guest, guest_document_field, '')
+
+    return _document_file_response(record, filename)
+
+
+def _get_accessible_document_owner(request, uuid):
     associated = tbAssociados.objects.filter(uuid=uuid).first()
     guest = None if associated else tbConvidado.objects.filter(uuid=uuid).first()
     record = associated or guest
@@ -487,14 +523,10 @@ def user_document_view(request, uuid, document_key):
         ):
             raise Http404('Documento não encontrado.')
 
-    document_field = {
-        'identity': 'foto_identidade',
-        'address': 'foto_endereco',
-    }.get(document_key)
-    if not document_field:
-        raise Http404('Documento não encontrado.')
+    return associated, guest, record
 
-    filename = getattr(record, document_field, '')
+
+def _document_file_response(record, filename):
     storage_path = PurePosixPath(filename) if filename else None
     valid_commission_path = bool(
         storage_path
@@ -510,7 +542,7 @@ def user_document_view(request, uuid, document_key):
         or storage_path.is_absolute()
         or '..' in storage_path.parts
         or not valid_commission_path
-        or extension not in {'.jpg', '.pdf'}
+        or extension not in {'.jpg', '.jpeg', '.pdf'}
     ):
         raise Http404('Documento não encontrado.')
     if not default_storage.exists(filename):
@@ -522,6 +554,184 @@ def user_document_view(request, uuid, document_key):
         filename=storage_path.name,
         as_attachment=False,
     )
+
+
+def user_document_by_id(request, uuid, document_id):
+    associated, _guest, record = _get_accessible_document_owner(request, uuid)
+    if not associated:
+        raise Http404('Documento não encontrado.')
+
+    document = tbDocumentos.objects.filter(
+        id=document_id,
+        associado=associated,
+    ).first()
+    if not document:
+        raise Http404('Documento não encontrado.')
+    if not document.ativo and not _can_manage_user_documents(request):
+        raise Http404('Documento não encontrado.')
+
+    return _document_file_response(record, document.arquivo)
+
+
+def _can_manage_user_documents(request):
+    return (
+        user_role(request) in {'secretario', 'presidente', 'vice-presidente'}
+        or is_admin(request)
+    )
+
+
+def _document_context(record, is_guest):
+    if is_guest:
+        active_documents = []
+        for description, field, key in (
+            ('identidade', 'foto_identidade', 'identity'),
+            ('endereco', 'foto_endereco', 'address'),
+        ):
+            filename = getattr(record, field, '') or ''
+            if filename:
+                active_documents.append({
+                    'descricao': description,
+                    'url': reverse(
+                        'user_document',
+                        kwargs={'uuid': record.uuid, 'document_key': key},
+                    ),
+                    'ativo': True,
+                })
+        inactive_documents = []
+    elif not record.pk:
+        active_documents = []
+        inactive_documents = []
+    else:
+        active_documents = list(
+            tbDocumentos.objects.filter(
+                associado=record,
+                ativo=True,
+            ).order_by('id')
+        )
+        for document in active_documents:
+            document.url = reverse(
+                'user_document_by_id',
+                kwargs={'uuid': record.uuid, 'document_id': document.id},
+            )
+        inactive_documents = list(
+            tbDocumentos.objects.filter(
+                associado=record,
+                ativo=False,
+            ).order_by('id')
+        )
+        for document in inactive_documents:
+            document.url = reverse(
+                'user_document_by_id',
+                kwargs={'uuid': record.uuid, 'document_id': document.id},
+            )
+
+    return {
+        'active_documents': active_documents,
+        'inactive_documents': inactive_documents,
+    }
+
+
+def _update_document_statuses(request, associated):
+    document_ids = request.POST.getlist('document_ids')
+    if not document_ids:
+        return 0
+    if not _can_manage_user_documents(request):
+        raise PermissionDenied
+
+    try:
+        ids = [int(value) for value in document_ids]
+        active_ids = {int(value) for value in request.POST.getlist('active_document_ids')}
+    except ValueError as error:
+        raise ValueError('IDs de documento inválidos.') from error
+
+    if any(document_id <= 0 for document_id in ids) or len(set(ids)) != len(ids):
+        raise ValueError('IDs de documento inválidos.')
+    if not active_ids.issubset(ids):
+        raise ValueError('Estado de documentos inválido.')
+
+    documents = list(
+        tbDocumentos.objects.filter(
+            associado=associated,
+            id__in=ids,
+        )
+    )
+    if len(documents) != len(ids):
+        raise ValueError('Um ou mais documentos não estão disponíveis.')
+
+    with db_transaction.atomic():
+        for document in documents:
+            document.ativo = document.id in active_ids
+            document.save(update_fields=['ativo'])
+
+    return len(documents)
+
+
+def _copy_guest_documents(guest_record, associado):
+    for descricao, arquivo in (
+        ('identidade', guest_record.foto_identidade),
+        ('endereco', guest_record.foto_endereco),
+    ):
+        if arquivo:
+            tbDocumentos.objects.create(
+                associado=associado,
+                data=associado.data,
+                descricao=descricao,
+                arquivo=arquivo,
+                ativo=True,
+            )
+
+
+@login_required
+@require_POST
+def add_user_document(request, uuid):
+    if not _can_manage_user_documents(request):
+        raise PermissionDenied
+
+    associado = get_object_or_404(tbAssociados, uuid=uuid)
+    if associado.comissao != request.comissao and not (
+        getattr(request, 'is_sys_admin', False) or getattr(request, 'is_master', False)
+    ):
+        raise Http404('Associado não encontrado.')
+
+    descricao = request.POST.get('descricao', '').strip()
+    uploaded_file = request.FILES.get('arquivo')
+    if not descricao or len(descricao) > 30 or not uploaded_file:
+        messages.error(request, 'Informe uma descrição de até 30 caracteres e selecione um arquivo.')
+        return redirect('user_record', uuid=uuid)
+
+    extension = Path(uploaded_file.name).suffix.lower()
+    if extension not in {'.pdf', '.jpg', '.jpeg'}:
+        messages.error(request, 'O arquivo deve estar no formato PDF ou JPG.')
+        return redirect('user_record', uuid=uuid)
+
+    header = uploaded_file.read(8)
+    uploaded_file.seek(0)
+    valid_pdf = extension == '.pdf' and header.startswith(b'%PDF-')
+    valid_jpeg = extension in {'.jpg', '.jpeg'} and header.startswith(b'\xff\xd8\xff')
+    if not (valid_pdf or valid_jpeg):
+        messages.error(request, 'O conteúdo do arquivo não corresponde à extensão informada.')
+        return redirect('user_record', uuid=uuid)
+
+    storage = FileSystemStorage()
+    saved_path = storage.save(
+        f'{associado.comissao}/documentos/{uuid_generate.uuid4().hex}{extension}',
+        uploaded_file,
+    )
+    try:
+        tbDocumentos.objects.create(
+            associado=associado,
+            data=localdate(),
+            descricao=descricao,
+            arquivo=saved_path,
+            ativo=True,
+        )
+    except DatabaseError:
+        storage.delete(saved_path)
+        messages.error(request, 'Não foi possível registrar o documento.')
+        return redirect('user_record', uuid=uuid)
+
+    messages.success(request, 'Documento adicionado com sucesso.')
+    return redirect('user_record', uuid=uuid)
                 
 
 @login_required()
@@ -885,13 +1095,20 @@ def user_record(request, uuid=None):
             'tipo_list': lstTipoAssociado.objects.all().order_by('tipo'),
             'situacao_list': lstSituacao.objects.all().order_by('situacao'),
             'message': message,
-            'identity_document_available': bool(getattr(associado, 'foto_identidade', '')),
-            'address_document_available': bool(getattr(associado, 'foto_endereco', '')),
-            'identity_document_is_pdf': Path(getattr(associado, 'foto_identidade', '') or '').suffix.lower() == '.pdf',
-            'address_document_is_pdf': Path(getattr(associado, 'foto_endereco', '') or '').suffix.lower() == '.pdf',
+            'can_manage_documents': _can_manage_user_documents(request),
+            **_document_context(associado, convidado),
         })
 
     if request.method == 'POST':
+        if request.POST.get('update_document_statuses'):
+            try:
+                _update_document_statuses(request, associado)
+            except ValueError as error:
+                messages.error(request, str(error))
+                return redirect('user_record', uuid=uuid)
+            messages.success(request, 'Documentos atualizados com sucesso.')
+            return redirect('user_record', uuid=uuid)
+
         if convidado and request.POST.get('approval')=='approved':   
             #****************************************************************************************************
             # Aprova convidado e salva no registro em tbAssociado
@@ -941,7 +1158,7 @@ def user_record(request, uuid=None):
 
             associado = tbAssociados(
                 uuid=guest_record.uuid,
-                data=convert_date(localtime(now()).strftime('%d/%m/%Y')),
+                data=localdate(),
                 email=guest_email,
                 nome_responsavel=guest_value('nome_responsavel').title(),
                 nascimento_responsavel=nascimento_responsavel or guest_record.nascimento_responsavel,
@@ -962,14 +1179,13 @@ def user_record(request, uuid=None):
                 situacao='novo',
                 codigo_pagamento=codigo_pagamento,
                 codigo_associado=f'{guest_record.comissao:02}{guest_record.matricula}{codigo_pagamento}',
-                foto_identidade=guest_record.foto_identidade,
-                foto_endereco=guest_record.foto_endereco,
                 comissao=guest_record.comissao,
             )
 
             try:
                 with db_transaction.atomic():
                     associado.save()
+                    _copy_guest_documents(guest_record, associado)
                     guest_record.situacao_id = 2
                     guest_record.save(update_fields=['situacao'])
             except IntegrityError:
@@ -1018,7 +1234,7 @@ def user_record(request, uuid=None):
 
         # Gera um UUID apenas para novos registros
         if not uuid or convidado:
-            associado.data = convert_date(f'{datetime.now().date():%d/%m/%Y}')
+            associado.data = localdate()
         
             if not uuid:
                 associado.uuid = str(uuid_generate.uuid4())
@@ -1053,8 +1269,15 @@ def user_record(request, uuid=None):
         associado.cep = request.POST.get('cep')
         associado.tipo = request.POST.get('tipo')
         associado.situacao = request.POST.get('situacao')
-        # Salva o registro
-        associado.save()
+        # Salva o registro e, quando enviados, os estados dos documentos em conjunto.
+        try:
+            with db_transaction.atomic():
+                associado.save()
+                if request.POST.getlist('document_ids'):
+                    _update_document_statuses(request, associado)
+        except ValueError as error:
+            messages.error(request, str(error))
+            return redirect('user_record', uuid=uuid) if uuid else redirect('user_record')
 
         message = {'type': MESSAGE_TYPE_SUCCESS, 
                     'text': 'Registro salvo com sucesso!',
@@ -1075,18 +1298,8 @@ def user_record(request, uuid=None):
         'tipo_list': tipo_list,
         'situacao_list': situacao_list,
         'message': message,
-        'identity_document_available': bool(
-            getattr(associado, 'foto_identidade', '')
-        ),
-        'address_document_available': bool(
-            getattr(associado, 'foto_endereco', '')
-        ),
-        'identity_document_is_pdf': Path(
-            getattr(associado, 'foto_identidade', '') or ''
-        ).suffix.lower() == '.pdf',
-        'address_document_is_pdf': Path(
-            getattr(associado, 'foto_endereco', '') or ''
-        ).suffix.lower() == '.pdf',
+        'can_manage_documents': _can_manage_user_documents(request),
+        **_document_context(associado, convidado),
     }
 
     return render(request, 'users/user_record.html', context)

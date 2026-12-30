@@ -23,7 +23,7 @@ class tbAssociados(models.Model):
     uuid = models.CharField(max_length=36, unique=True, default=uuid.uuid4)  # Campo UUID
 
     # Campos da tabela
-    data = models.CharField(max_length=20, null=True, blank=True)
+    data = models.DateField(null=True, blank=True)
     email = models.EmailField(max_length=100, null=True, blank=True)
     nome_responsavel = models.CharField(max_length=100, null=True, blank=True)
     nascimento_responsavel = models.CharField(max_length=8, null=True, blank=True)
@@ -47,8 +47,6 @@ class tbAssociados(models.Model):
     certificado = models.CharField(max_length=10, null=True, blank=True)
     kit = models.CharField(max_length=10, null=True, blank=True)
     inscricao = models.CharField(max_length=8, null=True, blank=True)
-    foto_identidade = models.CharField(max_length=100, null=True, blank=True)
-    foto_endereco = models.CharField(max_length=100, null=True, blank=True)
     comissao = models.IntegerField(null=False, blank=False)  # Referência a outra tabela (comissão)
 
     def __str__(self):
@@ -56,6 +54,25 @@ class tbAssociados(models.Model):
 
     class Meta:
         db_table = 'tbAssociados'  # Define explicitamente o nome da tabela
+
+
+class tbDocumentos(models.Model):
+    id = models.AutoField(primary_key=True)
+    associado = models.ForeignKey(
+        tbAssociados,
+        on_delete=models.CASCADE,
+        db_column='associado_id',
+        related_name='documentos',
+    )
+    data = models.DateField(null=True, blank=True)
+    descricao = models.CharField(max_length=30)
+    arquivo = models.CharField(max_length=255)
+    ativo = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = 'tbdocumentos'
+        managed = False
+
 
 class tbConvidado(models.Model):
     id = models.AutoField(primary_key=True)

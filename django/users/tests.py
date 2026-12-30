@@ -1,3 +1,285 @@
-from django.test import TestCase
+from datetime import date
+from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
 
-# Create your tests here.
+from django.core.exceptions import PermissionDenied
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.http import Http404
+from django.template.loader import get_template
+from django.test import RequestFactory, SimpleTestCase
+from django.urls import reverse
+
+from .models import tbAssociados
+from .views import (
+    _copy_guest_documents,
+    _document_context,
+    _update_document_statuses,
+    add_user_document,
+    user_document_by_id,
+)
+
+
+class AssociateDocumentTests(SimpleTestCase):
+    uuid = '3de8b0ad-3149-4c8f-a882-7c4c0d29ad4c'
+
+    def test_associate_data_is_a_date_field(self):
+        self.assertEqual(tbAssociados._meta.get_field('data').get_internal_type(), 'DateField')
+
+    @patch('users.views.tbDocumentos.objects.create')
+    def test_approval_copies_each_guest_document_to_associate(self, create_document):
+        guest = SimpleNamespace(
+            foto_identidade='1/documentos/uuid_rg.pdf',
+            foto_endereco='1/documentos/uuid_endereco.jpg',
+        )
+        associate = SimpleNamespace(id=12, data='2026-12-30')
+
+        _copy_guest_documents(guest, associate)
+
+        self.assertEqual(create_document.call_args_list, [
+            call(
+                associado=associate,
+                data=associate.data,
+                descricao='identidade',
+                arquivo=guest.foto_identidade,
+                ativo=True,
+            ),
+            call(
+                associado=associate,
+                data=associate.data,
+                descricao='endereco',
+                arquivo=guest.foto_endereco,
+                ativo=True,
+            ),
+        ])
+
+    @patch('users.views.tbDocumentos.objects.filter')
+    def test_associate_document_context_uses_active_document_paths(self, filter_documents):
+        associate = SimpleNamespace(id=12, pk=12, uuid=self.uuid)
+        active_documents = [
+            SimpleNamespace(id=3, descricao='identidade', arquivo='1/documentos/id.pdf'),
+            SimpleNamespace(id=4, descricao='endereco', arquivo='1/documentos/address.jpg'),
+        ]
+        filter_documents.side_effect = lambda **filters: SimpleNamespace(
+            order_by=lambda *_args: active_documents if filters['ativo'] else []
+        )
+
+        context = _document_context(associate, is_guest=False)
+
+        self.assertEqual([document.descricao for document in context['active_documents']], [
+            'identidade',
+            'endereco',
+        ])
+        self.assertEqual(
+            [document.url for document in context['active_documents']],
+            [
+                reverse('user_document_by_id', kwargs={'uuid': self.uuid, 'document_id': 3}),
+                reverse('user_document_by_id', kwargs={'uuid': self.uuid, 'document_id': 4}),
+            ],
+        )
+        self.assertEqual(context['inactive_documents'], [])
+
+    @patch('users.views.tbDocumentos.objects.filter')
+    def test_inactive_documents_receive_download_urls(self, filter_documents):
+        associate = SimpleNamespace(id=12, pk=12, uuid=self.uuid)
+        inactive_document = SimpleNamespace(id=5, descricao='documento antigo')
+        filter_documents.side_effect = lambda **filters: SimpleNamespace(
+            order_by=lambda *_args: [inactive_document] if filters['ativo'] is False else []
+        )
+
+        context = _document_context(associate, is_guest=False)
+
+        self.assertEqual(
+            inactive_document.url,
+            reverse('user_document_by_id', kwargs={'uuid': self.uuid, 'document_id': 5}),
+        )
+        self.assertEqual(context['inactive_documents'], [inactive_document])
+
+    def test_document_tables_render_headers_and_active_status(self):
+        request = RequestFactory().get('/')
+        request.user = SimpleNamespace(is_authenticated=False)
+        active_document = SimpleNamespace(
+            id=3,
+            data=date(2026, 12, 30),
+            descricao='Documento ativo',
+            url='/active-document/',
+        )
+        inactive_document = SimpleNamespace(
+            id=4,
+            data=date(2026, 12, 29),
+            descricao='Documento inativo',
+            url='/inactive-document/',
+        )
+
+        html = get_template('users/user_record.html').render({
+            'request': request,
+            'csrf_token': 'test-token',
+            'associado': SimpleNamespace(uuid=self.uuid),
+            'message': {},
+            'active_documents': [active_document],
+            'inactive_documents': [inactive_document],
+            'can_manage_documents': True,
+            'allow_edition': False,
+            'convidado': False,
+            'tipo_list': [],
+            'situacao_list': [],
+        })
+
+        self.assertNotIn('Documentos ativos', html)
+        self.assertEqual(html.count('<th scope="col">Data</th>'), 1)
+        self.assertIn('30/12/2026', html)
+        self.assertIn('29/12/2026', html)
+        self.assertIn('href="/inactive-document/"', html)
+        self.assertIn('ATIVO</span>', html)
+        self.assertIn('class="user-document-inactive-row"', html)
+        self.assertIn('name="active_document_ids" value="3" checked', html)
+        self.assertIn('name="active_document_ids" value="4"', html)
+        self.assertEqual(html.count('type="checkbox"'), 2)
+        self.assertEqual(html.count('name="document_ids"'), 2)
+
+    def test_guest_context_uses_temporary_document_fields(self):
+        guest = SimpleNamespace(
+            uuid=self.uuid,
+            foto_identidade='1/documentos/id.pdf',
+            foto_endereco='',
+        )
+
+        context = _document_context(guest, is_guest=True)
+
+        self.assertEqual(
+            [document['descricao'] for document in context['active_documents']],
+            ['identidade'],
+        )
+        self.assertEqual(context['inactive_documents'], [])
+
+    def test_new_associate_context_does_not_query_documents_before_save(self):
+        associate = SimpleNamespace(pk=None)
+
+        context = _document_context(associate, is_guest=False)
+
+        self.assertEqual(context['active_documents'], [])
+        self.assertEqual(context['inactive_documents'], [])
+
+    @patch('users.views._can_manage_user_documents', return_value=True)
+    @patch('users.views.tbDocumentos.objects.filter')
+    @patch('users.views.db_transaction.atomic', return_value=nullcontext())
+    def test_document_status_post_updates_only_submitted_associate_documents(
+        self, _atomic, filter_documents, _can_manage
+    ):
+        inactive = SimpleNamespace(id=10, ativo=False, save=Mock())
+        active = SimpleNamespace(id=11, ativo=True, save=Mock())
+        filter_documents.return_value = [inactive, active]
+        request = RequestFactory().post(
+            '/',
+            {
+                'document_ids': ['10', '11'],
+                'active_document_ids': ['10'],
+            },
+        )
+
+        updated_count = _update_document_statuses(request, SimpleNamespace(id=12))
+
+        self.assertEqual(updated_count, 2)
+        self.assertTrue(inactive.ativo)
+        self.assertFalse(active.ativo)
+        inactive.save.assert_called_once_with(update_fields=['ativo'])
+        active.save.assert_called_once_with(update_fields=['ativo'])
+
+    @patch('users.views.messages.success')
+    @patch('users.views.get_object_or_404')
+    @patch('users.views.FileSystemStorage')
+    @patch('users.views.tbDocumentos.objects.create')
+    @patch('users.views._can_manage_user_documents', return_value=True)
+    def test_authorized_manager_can_add_a_pdf_document(
+        self, _can_manage, create_document, storage_class, get_associate, _success
+    ):
+        associated = SimpleNamespace(comissao=7)
+        get_associate.return_value = associated
+        storage_class.return_value.save.return_value = '7/documentos/new.pdf'
+        request = RequestFactory().post(
+            '/',
+            {
+                'descricao': 'Identidade',
+                'arquivo': SimpleUploadedFile('identity.pdf', b'%PDF-1.7 test file'),
+            },
+        )
+        request.user = SimpleNamespace(is_authenticated=True)
+        request.comissao = 7
+
+        response = add_user_document(request, self.uuid)
+
+        self.assertEqual(response.status_code, 302)
+        create_document.assert_called_once()
+        self.assertEqual(create_document.call_args.kwargs['associado'], associated)
+        self.assertEqual(create_document.call_args.kwargs['descricao'], 'Identidade')
+        self.assertEqual(create_document.call_args.kwargs['arquivo'], '7/documentos/new.pdf')
+        self.assertTrue(create_document.call_args.kwargs['ativo'])
+
+    @patch('users.views.messages.error')
+    @patch('users.views.get_object_or_404')
+    @patch('users.views.FileSystemStorage')
+    @patch('users.views.tbDocumentos.objects.create')
+    @patch('users.views._can_manage_user_documents', return_value=True)
+    def test_add_document_rejects_file_with_mismatched_content(
+        self, _can_manage, create_document, storage_class, get_associate, error_message
+    ):
+        get_associate.return_value = SimpleNamespace(comissao=7)
+        request = RequestFactory().post(
+            '/',
+            {
+                'descricao': 'Identidade',
+                'arquivo': SimpleUploadedFile('identity.pdf', b'not a PDF'),
+            },
+        )
+        request.user = SimpleNamespace(is_authenticated=True)
+        request.comissao = 7
+
+        response = add_user_document(request, self.uuid)
+
+        self.assertEqual(response.status_code, 302)
+        storage_class.return_value.save.assert_not_called()
+        create_document.assert_not_called()
+        error_message.assert_called_once()
+
+    @patch('users.views._can_manage_user_documents', return_value=False)
+    def test_add_document_requires_document_management_permission(self, _can_manage):
+        request = RequestFactory().post('/')
+        request.user = SimpleNamespace(is_authenticated=True)
+
+        with self.assertRaises(PermissionDenied):
+            add_user_document(request, self.uuid)
+
+    @patch('users.views._can_manage_user_documents', return_value=False)
+    @patch('users.views._get_accessible_document_owner')
+    @patch('users.views.tbDocumentos.objects.filter')
+    def test_document_download_rejects_inactive_document(
+        self, filter_documents, get_owner, _can_manage
+    ):
+        associated = SimpleNamespace(id=12)
+        get_owner.return_value = (associated, None, associated)
+        filter_documents.return_value.first.return_value = SimpleNamespace(
+            ativo=False,
+            arquivo='1/documentos/inactive.pdf',
+        )
+
+        with self.assertRaises(Http404):
+            user_document_by_id(RequestFactory().get('/'), self.uuid, 3)
+
+    @patch('users.views._document_file_response')
+    @patch('users.views._can_manage_user_documents', return_value=True)
+    @patch('users.views._get_accessible_document_owner')
+    @patch('users.views.tbDocumentos.objects.filter')
+    def test_document_manager_can_download_inactive_document(
+        self, filter_documents, get_owner, _can_manage, file_response
+    ):
+        associated = SimpleNamespace(id=12)
+        document = SimpleNamespace(ativo=False, arquivo='1/documentos/inactive.pdf')
+        expected_response = object()
+        get_owner.return_value = (associated, None, associated)
+        filter_documents.return_value.first.return_value = document
+        file_response.return_value = expected_response
+
+        response = user_document_by_id(RequestFactory().get('/'), self.uuid, 3)
+
+        self.assertIs(response, expected_response)
+        file_response.assert_called_once_with(associated, document.arquivo)

@@ -25,7 +25,7 @@
         {% endif %}
 
         <form method="post" action="{% if uuid %}{% url 'user_record' uuid=associado.uuid %}{% else %}{% url 'user_record' %}{% endif %}" 
-                class="user-form readonly-form">
+                class="user-form readonly-form" id="user-record-form">
                 
             {% csrf_token %}
 
@@ -148,6 +148,71 @@
                 </div>
             {% endif %}
 
+            {% if active_documents or inactive_documents or can_manage_documents %}
+                <p></p>
+                <p class="user-documents-heading">Documentos</p>
+                <section class="user-documents" aria-label="Documentos">
+                    {% if active_documents or inactive_documents %}
+                        <table class="user-documents-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Data</th>
+                                    <th scope="col">Descrição</th>
+                                    <th scope="col">Ativo</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for document in active_documents %}
+                                    <tr>
+                                        <td>{% if document.data %}{{ document.data|date:"d/m/Y" }}{% endif %}</td>
+                                        <td><a href="{{ document.url }}" target="_blank" rel="noopener noreferrer">{{ document.descricao }}</a></td>
+                                        <td>
+                                            {% if can_manage_documents and document.id %}
+                                                <input type="hidden" name="document_ids" value="{{ document.id }}">
+                                                <label class="user-document-active">
+                                                    <input type="checkbox" name="active_document_ids" value="{{ document.id }}" checked>
+                                                </label>
+                                            {% else %}
+                                                ATIVO
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                                {% for document in inactive_documents %}
+                                    <tr class="user-document-inactive-row">
+                                        <td>{% if document.data %}{{ document.data|date:"d/m/Y" }}{% endif %}</td>
+                                        <td>
+                                            {% if can_manage_documents %}
+                                                <a href="{{ document.url }}" target="_blank" rel="noopener noreferrer">{{ document.descricao }}</a>
+                                            {% else %}
+                                                {{ document.descricao }}
+                                            {% endif %}
+                                        </td>
+                                        <td>
+                                            {% if can_manage_documents and document.id %}
+                                                <input type="hidden" name="document_ids" value="{{ document.id }}">
+                                                <label class="user-document-active">
+                                                    <input type="checkbox" name="active_document_ids" value="{{ document.id }}">
+                                                </label>
+                                            {% else %}
+                                                INATIVO
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    {% else %}
+                        <p>Nenhum documento</p>
+                    {% endif %}
+
+                    {% if can_manage_documents and not convidado %}
+                        <button type="button" class="user-document-add-button" id="open-add-document">Adicionar documento</button>
+                        <hr class="user-document-divider">
+                    {% endif %}
+                </section>
+            {% endif %}
+
             <!-- Botões de ação -->
             <div class="action-buttons">
                 {% if allow_edition %}
@@ -157,28 +222,37 @@
                     {% else %}
                         <button type="reset" class="cancel-button">Cancelar alterações</button>
                     {% endif %}
+                {% elif can_manage_documents and not convidado %}
+                    <button type="submit" name="update_document_statuses" value="1" class="save-button">Salvar</button>
+                    <button type="reset" class="cancel-button">Cancelar alterações</button>
                 {% endif %}            
                 <a href="{% if convidado %}{% url 'invited' %}{% else %}{% url 'user_list' %}{% endif %}" class="back-button">Voltar</a>
             </div>
         </form>
+
+        {% if can_manage_documents and not convidado %}
+            <dialog class="user-document-dialog" id="add-document-dialog" aria-labelledby="add-document-heading">
+                <form method="post" action="{% url 'add_user_document' uuid=associado.uuid %}" enctype="multipart/form-data">
+                    {% csrf_token %}
+                    <h3 id="add-document-heading">Adicionar documento</h3>
+                    <label for="document-description">Descrição</label>
+                    <input type="text" id="document-description" name="descricao" maxlength="30" required>
+                    <label for="document-file">Arquivo PDF ou JPG</label>
+                    <input type="file" id="document-file" name="arquivo" accept=".pdf,.jpg,.jpeg,application/pdf,image/jpeg" required>
+                    <div class="action-buttons">
+                        <button type="submit" class="save-button">Adicionar</button>
+                        <button type="button" class="cancel-button" id="close-add-document">Cancelar</button>
+                    </div>
+                </form>
+            </dialog>
+            <script>
+                const addDocumentDialog = document.getElementById('add-document-dialog');
+                document.getElementById('open-add-document')?.addEventListener('click', () => addDocumentDialog.showModal());
+                document.getElementById('close-add-document')?.addEventListener('click', () => addDocumentDialog.close());
+            </script>
+        {% endif %}
+
         {% if allow_edition %}
-            {% if identity_document_available or address_document_available %}
-                <div class="attached-documents">
-                    <h3>Documentos anexados</h3>
-                    {% if identity_document_available %}
-                        <p><a href="{% url 'user_document' uuid=associado.uuid document_key='identity' %}" target="_blank" rel="noopener noreferrer">Visualizar documento de identidade{% if identity_document_is_pdf %} (PDF){% endif %}</a></p>
-                        <!-- {% if identity_document_is_pdf %}
-                            <iframe src="{% url 'user_document' uuid=associado.uuid document_key='identity' %}" title="Documento de identidade em PDF" width="100%" height="600" style="border: 1px solid #ccc;"></iframe>
-                        {% endif %} -->
-                    {% endif %}
-                    {% if address_document_available %}
-                        <p><a href="{% url 'user_document' uuid=associado.uuid document_key='address' %}" target="_blank" rel="noopener noreferrer">Visualizar comprovante de residência{% if address_document_is_pdf %} (PDF){% endif %}</a></p>
-                        <!-- {% if address_document_is_pdf %}
-                            <iframe src="{% url 'user_document' uuid=associado.uuid document_key='address' %}" title="Comprovante de residência em PDF" width="100%" height="600" style="border: 1px solid #ccc;"></iframe>
-                        {% endif %} -->
-                    {% endif %}
-                </div>
-            {% endif %}
             {% if convidado %}
                 <p>link para usuário editar o registro: paraninfo.com.br{% url 'invitation' uuid=uuid %}</p>
             {% endif %}

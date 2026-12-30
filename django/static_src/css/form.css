@@ -206,3 +206,105 @@ input:required:valid, select:required:valid {
         height: 160px; /* Altura da imagem */
     }
 }
+.user-documents {
+    margin: 1.5rem 0;
+}
+
+.user-documents-heading {
+    font-size: 1.17em;
+    font-weight: bold;
+    margin: 0 0 0.25rem;
+}
+
+.user-documents-table {
+    border: 1px solid #ccc;
+    border-collapse: collapse;
+    margin: 0.25rem 0 0.5rem;
+    width: 100%;
+}
+
+.user-documents-table th,
+.user-documents-table td {
+    border: none;
+    padding: 0.5rem 0.1rem;
+    text-align: center;
+    vertical-align: middle;
+}
+
+@media (min-width: 920px) {
+    .user-form .user-documents-table thead {
+        display: table-header-group;
+    }
+
+    .user-form .user-documents-table tbody tr {
+        display: table-row;
+        margin-bottom: 0;
+    }
+
+    .user-form .user-documents-table tbody td {
+        display: table-cell;
+        justify-content: initial;
+    }
+
+    .user-form .user-documents-table tbody td::before {
+        content: none;
+    }
+}
+
+.user-document-active {
+    align-items: center;
+    display: inline-flex;
+    gap: 0.4rem;
+    white-space: nowrap;
+}
+
+.user-document-active input {
+    margin: 0;
+    width: auto;
+}
+
+.user-document-add-button {
+    background-color: #09b90f;
+    border: 0;
+    border-radius: 4px;
+    color: #fff;
+    cursor: pointer;
+    font-weight: bold;
+    margin-top: 0.75rem;
+    padding: 0.65rem 1rem;
+}
+
+.user-document-add-button:hover {
+    background-color: #007b00;
+}
+
+.user-document-divider {
+    border: 0;
+    border-top: 1px solid #ddd;
+    margin: 1rem 0;
+}
+
+.user-document-dialog {
+    border: 0;
+    border-radius: 8px;
+    max-width: min(32rem, 90vw);
+    padding: 1.5rem;
+    width: 100%;
+}
+
+.user-document-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.55);
+}
+
+.user-document-dialog form {
+    display: grid;
+    gap: 0.75rem;
+}
+
+.user-document-dialog .action-buttons {
+    margin-top: 0.75rem;
+}
+
+.user-document-inactive-row {
+    background-color: #f2f2f2;
+}

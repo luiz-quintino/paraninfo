@@ -10,7 +10,10 @@ atualizar_codigo.sh
 # Server files
 *.service
 django/media/
-db/
+db/*
+!db/migrations/
+db/migrations/*
+!db/migrations/*.sql
 
 # Zip
 *.zip
