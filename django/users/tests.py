@@ -25,10 +25,19 @@ from .models import tbAssociados
 from .views import (
     _copy_guest_documents,
     _document_context,
+    _required_guest_name,
     _update_document_statuses,
     add_user_document,
     user_document_by_id,
 )
+
+
+class GuestApprovalValidationTests(SimpleTestCase):
+    def test_guest_name_is_required_before_approval(self):
+        with self.assertRaisesRegex(ValueError, 'nome completo'):
+            _required_guest_name('   ')
+
+        self.assertEqual(_required_guest_name(' Ana Silva '), 'Ana Silva')
 
 
 class DocumentUploadLimitTests(SimpleTestCase):

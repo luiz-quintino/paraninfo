@@ -1104,7 +1104,7 @@ def product_approval(request):
 			return redirect('products:product_approval')
 
 		try:
-			purchase = tbCompra.objects.get(
+			purchase = tbCompra.objects.select_related('produto').get(
 				pk=record_id,
 				status=tbCompra.STATUS_PENDENTE,
 			)
@@ -1117,7 +1117,14 @@ def product_approval(request):
 		
 		if action not in ('approve', 'reject'):
 			messages.error(request, 'Ação de aprovação inválida.')
+		elif purchase.produto is None:
+			messages.error(
+				request,
+				'Esta compra está sem produto associado. Procure o administrador.',
+			)
+			return redirect('products:product_approval')
 		else:
+			product = purchase.produto
 			try:
 				discount = Decimal(request.POST.get('valor_desconto', '0') or '0')
 				increase = Decimal(request.POST.get('valor_acrescimo', '0') or '0')
@@ -1211,7 +1218,7 @@ def product_approval(request):
 				compra_result = 'APROVADA' if action == 'approve' else 'REPROVADA'
 				try:
 					email_error = purchase_approved_mail(
-						purchase.produto,
+						product,
 						purchase.quantidade,
 						request,
 						associado,

@@ -25,10 +25,8 @@ class ProductApprovalTests(SimpleTestCase):
 		request.user = SimpleNamespace(is_authenticated=True)
 
 		with patch('products.views.get_associado', return_value=SimpleNamespace(id=1)):
-			with patch(
-				'products.views.tbCompra.objects.get',
-				side_effect=tbCompra.DoesNotExist,
-			):
+			with patch('products.views.tbCompra.objects.select_related') as select_related:
+				select_related.return_value.get.side_effect = tbCompra.DoesNotExist
 				with patch('products.views.messages.error') as message_error:
 					response = product_approval(request)
 
@@ -37,6 +35,27 @@ class ProductApprovalTests(SimpleTestCase):
 		message_error.assert_called_once_with(
 			request,
 			'Esta compra não está mais pendente. Atualize a página e tente novamente.',
+		)
+
+	def test_purchase_without_product_is_not_processed(self):
+		request = RequestFactory().post(
+			'/products/product-approval/',
+			{'action': 'approve, 42'},
+		)
+		request.user = SimpleNamespace(is_authenticated=True)
+		purchase = SimpleNamespace(produto=None)
+
+		with patch('products.views.get_associado', return_value=SimpleNamespace(id=1)):
+			with patch('products.views.tbCompra.objects.select_related') as select_related:
+				select_related.return_value.get.return_value = purchase
+				with patch('products.views.messages.error') as message_error:
+					response = product_approval(request)
+
+		self.assertEqual(response.status_code, 302)
+		self.assertEqual(response['Location'], reverse('products:product_approval'))
+		message_error.assert_called_once_with(
+			request,
+			'Esta compra está sem produto associado. Procure o administrador.',
 		)
 
 

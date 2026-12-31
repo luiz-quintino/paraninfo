@@ -1547,7 +1547,7 @@ def transaction_view(request):
 @login_required()
 def extrato_config(request):
     # Consulta os dados da view 'config_extrato'
-    extrato_configs = tbExtratoConfig.objects.select_related('popup_config').all()
+    extrato_configs = tbExtratoConfig.objects.all().order_by('id')
     return render(request, 'extrato_config.html', {'extrato_configs': extrato_configs})
 
 

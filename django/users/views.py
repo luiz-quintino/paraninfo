@@ -73,6 +73,14 @@ from balance.services.balance_calc import user_balance
 
 logger = logging.getLogger(__name__)
 
+
+def _required_guest_name(value):
+    name = str(value or '').strip()
+    if not name:
+        raise ValueError('Informe o nome completo do responsável antes de aprovar o convidado.')
+    return name
+
+
 def _digits_only(value: str) -> str:
     return ''.join(character for character in value if character.isdigit())
 
@@ -1403,6 +1411,12 @@ def user_record(request, uuid=None):
                 value = request.POST.get(field) if field in request.POST else getattr(guest_record, field)
                 return str(value or '').strip()
 
+            try:
+                guest_name = _required_guest_name(guest_value('nome_responsavel'))
+            except ValueError as error:
+                messages.error(request, str(error))
+                return redirect('user_record', uuid=uuid)
+
             guest_email = guest_value('email').lower()
             try:
                 validate_email(guest_email)
@@ -1429,7 +1443,7 @@ def user_record(request, uuid=None):
                 uuid=guest_record.uuid,
                 data=localdate(),
                 email=guest_email,
-                nome_responsavel=guest_value('nome_responsavel').title(),
+                nome_responsavel=guest_name.title(),
                 nascimento_responsavel=nascimento_responsavel or guest_record.nascimento_responsavel,
                 cpf=guest_value('cpf'),
                 telefone=guest_value('telefone'),
