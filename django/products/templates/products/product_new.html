@@ -6,7 +6,7 @@
 
 {% block content %}
 <link rel="stylesheet" href="{% static 'product_new.css' %}">
-<script src="{% static 'product_new.js' %}" defer></script>
+<script src="{% static 'product_new.js' %}?v=2" defer></script>
 
 <section class="product-new-page">
     <h2>{{ message.title }}</h2>
@@ -59,8 +59,9 @@
                 <input id="product-due-day" type="number" name="dia_vencimento" min="1" max="31" step="1" value="{{ form_data.dia_vencimento|default:'7' }}" required>
             </div>
             <div class="form-group product-image-field">
-                <label for="product-image">Imagem do produto</label>
+                <label for="product-image">Imagem do produto (imagens acima de 5 MB serão compactadas antes do envio)</label>
                 <input id="product-image" type="file" name="imagem" accept="image/jpeg,image/png,image/gif,image/webp">
+                <small data-image-upload-status aria-live="polite"></small>
                 <img id="product-image-preview" alt="Pré-visualização da imagem do produto" hidden>
             </div>
             <label class="product-active-field" for="product-active">

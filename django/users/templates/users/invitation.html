@@ -118,7 +118,8 @@
                 <label for="file1">
                     <img src="{% static 'open.png' %}" alt="Selecionar arquivo" class="upload-icon">
                 </label>
-                <input type="file" id="file1" name="file1" accept=".jpg,.pdf,application/pdf,image/jpeg" class="hide-input">
+                <input type="file" id="file1" name="file1" accept=".jpg,.jpeg,.pdf,application/pdf,image/jpeg" class="hide-input">
+                <small>Imagens acima de 5 MB serão compactadas; PDFs podem ter até 100 MB.</small>
             </div>
 
             <div class="form-group">
@@ -131,7 +132,8 @@
                 <label for="file2">
                     <img src="{% static 'open.png' %}" alt="Selecionar arquivo" class="upload-icon">
                 </label>
-                <input type="file" id="file2" name="file2" accept=".jpg,.pdf,application/pdf,image/jpeg" class="hide-input">
+                <input type="file" id="file2" name="file2" accept=".jpg,.jpeg,.pdf,application/pdf,image/jpeg" class="hide-input">
+                <small>Imagens acima de 5 MB serão compactadas; PDFs podem ter até 100 MB.</small>
             </div>
 
             <!-- Aceite -->
@@ -173,6 +175,14 @@
     </div>
 
     <script>
+        const invitationForm = document.getElementById('formEntrada');
+        const invitationSubmitButtons = [...invitationForm.querySelectorAll('button[type="submit"]')];
+        let pendingFilePreparations = 0;
+        const initialFileLabels = {
+            file1: document.getElementById('file1-name').textContent.trim(),
+            file2: document.getElementById('file2-name').textContent.trim(),
+        };
+
         ['file1', 'file2'].forEach((fileId) => {
             const fileLabel = document.getElementById(`${fileId}-name`);
             if (fileLabel.textContent.trim() !== (fileId === 'file1'
@@ -181,16 +191,37 @@
                 fileLabel.style.border = '1px solid green';
             }
 
-            document.getElementById(fileId).addEventListener('change', 
-                function() {
+            document.getElementById(fileId).addEventListener('change', async function() {
                     // Oculta a ampulheta se houver outra ação que a tenha exibido.
                     hideLoadingOverlay();
 
-                    if (this.files.length > 0 ) {
-                        const fileName = this.files[0].name;
-                        document.getElementById(`${fileId}-name`).textContent = fileName;
-                        document.getElementById(`${fileId}-name`).style.border = '1px solid green';
-                        
+                    if (this.files.length > 0) {
+                        const input = this;
+                        pendingFilePreparations++;
+                        invitationSubmitButtons.forEach((button) => { button.disabled = true; });
+                        fileLabel.textContent = 'Preparando arquivo...';
+                        try {
+                            const selectedFile = input.files[0];
+                            const preparedFile = await window.uploadFileUtils.prepareFile(selectedFile);
+                            if (preparedFile !== selectedFile) {
+                                window.uploadFileUtils.setInputFiles(input, [preparedFile]);
+                            }
+                            const fileName = preparedFile.name;
+                            fileLabel.textContent = fileName;
+                            fileLabel.style.border = '1px solid green';
+                        } catch (error) {
+                            window.alert(error.message || 'Não foi possível preparar o arquivo selecionado.');
+                            input.value = '';
+                            fileLabel.textContent = initialFileLabels[fileId];
+                            fileLabel.style.border = initialFileLabels[fileId].startsWith('Nenhum arquivo')
+                                ? '1px solid red'
+                                : '1px solid green';
+                        } finally {
+                            pendingFilePreparations--;
+                            if (!pendingFilePreparations) {
+                                invitationSubmitButtons.forEach((button) => { button.disabled = false; });
+                            }
+                        }
                     } else {
                         const fileName = 'Nenhum arquivo selecionado';
                         document.getElementById(`${fileId}-name`).textContent = fileName;
@@ -276,6 +307,10 @@
 
         document.getElementById('formEntrada').addEventListener('submit', function(event) {
             event.preventDefault();
+            if (pendingFilePreparations) {
+                alert('Aguarde a preparação dos arquivos antes de enviar a ficha.');
+                return;
+            }
             // Campos do formulário
             const email = document.getElementById('email').value.trim();
             const nascimentoResponsavel = document.getElementById('nascimento_responsavel').value.trim();
@@ -310,8 +345,8 @@
             if (!isValidDate(nascimentoAluno)) errors.push('Informe uma data de nascimento válida para o aluno (dd/mm/aaaa).');
             if (!editingMode && file1 === 0) errors.push('O campo "Documento de identidade do responsável com foto" é obrigatório.');
             if (!editingMode && file2 === 0) errors.push('O campo "Comprovante de endereço no nome do responsável" é obrigatório.');
-            if (file1 > 0 && !['jpg', 'pdf'].includes(fileExtension1)) errors.push('O arquivo do campo "Documento de identidade do responsável com foto" deve ser JPG ou PDF.');
-            if (file2 > 0 && !['jpg', 'pdf'].includes(fileExtension2)) errors.push('O arquivo do campo "Comprovante de endereço do responsável" deve ser JPG ou PDF.');
+            if (file1 > 0 && !['jpg', 'jpeg', 'pdf'].includes(fileExtension1)) errors.push('O arquivo do campo "Documento de identidade do responsável com foto" deve ser JPG ou PDF.');
+            if (file2 > 0 && !['jpg', 'jpeg', 'pdf'].includes(fileExtension2)) errors.push('O arquivo do campo "Comprovante de endereço do responsável" deve ser JPG ou PDF.');
             if (!aceite1) errors.push('Você deve aceitar o Regimento Interno da Comissão de Formatura.');
             if (!aceite2) errors.push('Você deve aceitar a Declaração de Práticas de Certificação da Autoridade Certificadora.');
             if (!aceite3) errors.push('Você deve aceitar a autorização para uso dos seus dados conforme LGPD.');

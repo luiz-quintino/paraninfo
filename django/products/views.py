@@ -24,6 +24,7 @@ from .models import lstParcelas, tbCompra, tbMediaFiles, tbParcelamento, tbPlano
 from config.menus import menu_url, MENU_VOLTAR, MENU_PRODUTOS_INCLUIR, MENU_PRODUTOS_USER
 from utils import save_log, is_admin, is_app_admin, user_role
 from email_app.manage_email import purchase_mail, purchase_approved_mail
+from upload_limits import image_size_error
 
 def get_associado(request):
 	return get_object_or_404(tbAssociados, uuid=request.user.last_name)
@@ -451,8 +452,9 @@ def _split_amount(total, count):
 
 
 def _validate_product_image(uploaded_image):
-	if uploaded_image.size > 10 * 1024 * 1024:
-		raise ValueError('A imagem deve ter no máximo 10 MB.')
+	size_error = image_size_error(uploaded_image)
+	if size_error:
+		raise ValueError(size_error)
 
 	extension = Path(uploaded_image.name.replace('\\', '/')).suffix.lower()
 	image_signatures = {

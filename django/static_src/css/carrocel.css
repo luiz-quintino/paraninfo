@@ -331,6 +331,11 @@
     gap: 0.75rem;
 }
 
+.carousel-image-compression-status {
+    color: #555;
+    margin: 0;
+}
+
 .carousel-image-preview {
     align-items: center;
     display: flex;

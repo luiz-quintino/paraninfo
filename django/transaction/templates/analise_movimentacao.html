@@ -137,7 +137,7 @@
                         <!-- Comprovante -->
                         <td data-label="Comprovante">
                             <input type="file" id="comprovante-file-{{ extrato.id }}" data-upload-url="{% url 'upload_extrato_comprovante' extrato_id=extrato.id %}" accept=".pdf,.jpg,.jpeg,application/pdf,image/jpeg" hidden onchange="uploadComprovante({{ extrato.id }}, this)">
-                            <button type="button" class="generic-button" onclick="document.getElementById('comprovante-file-{{ extrato.id }}').click()" title="Anexar ou substituir comprovante">Anexar</button>
+                            <button type="button" class="generic-button" onclick="document.getElementById('comprovante-file-{{ extrato.id }}').click()" title="Anexar ou substituir comprovante (PDF até 100 MB; imagem será compactada para até 5 MB)">Anexar</button>
                             {% if extrato.comprovante > 0 %} 🔗 {% endif %}
                         </td>
                     </tr>
@@ -293,16 +293,20 @@
         }
 
         async function uploadComprovante(extratoId, input) {
-            const file = input.files[0];
-            if (!file) return;
-
-            const form = document.getElementById('formAnalise');
-            const csrfToken = form.querySelector('[name="csrfmiddlewaretoken"]').value;
-            const formData = new FormData();
-            formData.append('comprovante', file);
-
-            showLoadingOverlay();
             try {
+                const file = input.files[0];
+                if (!file) return;
+                const preparedFile = await window.uploadFileUtils.prepareFile(file);
+                if (preparedFile !== file) {
+                    window.uploadFileUtils.setInputFiles(input, [preparedFile]);
+                }
+
+                const form = document.getElementById('formAnalise');
+                const csrfToken = form.querySelector('[name="csrfmiddlewaretoken"]').value;
+                const formData = new FormData();
+                formData.append('comprovante', preparedFile);
+
+                showLoadingOverlay();
                 const uploadUrl = document.getElementById(`comprovante-file-${extratoId}`).dataset.uploadUrl;
                 const response = await fetch(uploadUrl, {
                     method: 'POST',

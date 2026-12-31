@@ -42,6 +42,7 @@
                                 </label>
                                 <input type="file" id="file" name="file" accept=".xls,.xlsx,.txt" class="hide-input">
                             </div>
+                            <small data-extrato-upload-status aria-live="polite">Extratos podem ter até 100 MB.</small>
                         </div>
                         
                         <!-- <button type="button" class="generic-button" onclick="submitEnviarExtrato()">Enviar</button> -->
@@ -83,37 +84,37 @@
     </div>
 
     <script>
-        document.getElementById('file').addEventListener('click', 
-            function() {
-                // Exibe a ampulheta antes de ler o arquivo
-                showLoadingOverlay();
-        });
-
-        document.getElementById('file').addEventListener('cancel', 
-            function() {
-                // Exibe a ampulheta antes de cancelar o arquivo
+        const extratoFileInput = document.getElementById('file');
+        if (extratoFileInput) {
+            extratoFileInput.addEventListener('click', () => showLoadingOverlay());
+            extratoFileInput.addEventListener('cancel', () => hideLoadingOverlay());
+            extratoFileInput.addEventListener('change', async function() {
                 hideLoadingOverlay();
-        });
-
-        document.getElementById('file').addEventListener('change', 
-            function() {
-                // Função para manipular a seleção do arquivo
-                hideLoadingOverlay();
-
-                if (this.files.length > 0 ) {
-                    console.log('1');
-                    const fileName = this.files[0].name;
-                    document.getElementById('file-name').textContent = fileName;
-                    submitEnviarExtrato();
-                    
-                } else {
-                    console.log('2');
-                    const fileName = 'Nenhum arquivo selecionado';
-                    document.getElementById('file-name').textContent = fileName;
+                if (!this.files.length) {
+                    document.getElementById('file-name').textContent = 'Nenhum arquivo selecionado';
+                    return;
                 }
-                
-            }
-        );
+
+                const status = document.querySelector('[data-extrato-upload-status]');
+                status.textContent = 'Verificando tamanho do arquivo...';
+                try {
+                    const selectedFile = this.files[0];
+                    const preparedFile = await window.uploadFileUtils.prepareFile(selectedFile);
+                    if (preparedFile !== selectedFile) {
+                        window.uploadFileUtils.setInputFiles(this, [preparedFile]);
+                    }
+                    document.getElementById('file-name').textContent = preparedFile.name;
+                    status.textContent = '';
+                    submitEnviarExtrato();
+                } catch (error) {
+                    window.alert(error.message || 'Não foi possível preparar o arquivo selecionado.');
+                    this.value = '';
+                    document.getElementById('file-name').textContent = 'Nenhum arquivo selecionado';
+                    status.textContent = '';
+                    hideLoadingOverlay();
+                }
+            });
+        }
         
         function submitEntradaForm() {
             // Exibe a ampulheta antes de enviar o formulário

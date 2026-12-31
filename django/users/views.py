@@ -64,6 +64,7 @@ from config.constants import MESSAGE_TYPE_INFO, \
                              MESSAGE_TYPE_CONFIRM
 
 from config.constants import ATIVO
+from upload_limits import document_size_error, image_size_error
 from email_app.manage_email import send_paraninfo_email, EMAIL_FICHA_DE_INSCRICAO_ATUALIZACAO, EMAIL_FICHA_DE_INSCRICAO_ENVIO, EMAIL_FICHA_DE_INSCRICAO_APROVADA
 from balance.services.balance_calc import user_balance
 
@@ -330,7 +331,18 @@ def invitation_view(request, uuid):
     if not editing and (not file_rg or not file_endereco):
         errors.append('Anexe o documento de identidade e o comprovante de residência.')
     for uploaded_file in (file_rg, file_endereco):
-        if uploaded_file and Path(uploaded_file.name).suffix.lower() not in {'.jpg', '.pdf'}:
+        if not uploaded_file:
+            continue
+        extension = Path(uploaded_file.name).suffix.lower()
+        if extension == '.pdf':
+            size_error = document_size_error(uploaded_file)
+            if size_error:
+                errors.append(size_error)
+        if extension in {'.jpg', '.jpeg'}:
+            size_error = image_size_error(uploaded_file)
+            if size_error:
+                errors.append(size_error)
+        if extension not in {'.jpg', '.jpeg', '.pdf'}:
             errors.append('Os documentos anexados devem estar no formato JPG ou PDF.')
 
     if errors:
@@ -711,6 +723,13 @@ def add_user_document(request, uuid):
     extension = Path(uploaded_file.name).suffix.lower()
     if extension not in {'.pdf', '.jpg', '.jpeg'}:
         messages.error(request, 'O arquivo deve estar no formato PDF ou JPG.')
+        return redirect('user_record', uuid=uuid)
+    size_error = (
+        document_size_error(uploaded_file) if extension == '.pdf'
+        else image_size_error(uploaded_file)
+    )
+    if size_error:
+        messages.error(request, size_error)
         return redirect('user_record', uuid=uuid)
 
     header = uploaded_file.read(8)

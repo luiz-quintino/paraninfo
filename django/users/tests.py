@@ -12,6 +12,14 @@ from django.test import RequestFactory, SimpleTestCase
 from django.urls import reverse
 from openpyxl import load_workbook
 
+from upload_limits import (
+    DOCUMENT_SIZE_ERROR,
+    IMAGE_SIZE_ERROR,
+    MAX_DOCUMENT_SIZE,
+    MAX_IMAGE_SIZE,
+    document_size_error,
+    image_size_error,
+)
 from utils import add_excel_export_menu_option, can_export_excel, excel_response
 from .models import tbAssociados
 from .views import (
@@ -21,6 +29,28 @@ from .views import (
     add_user_document,
     user_document_by_id,
 )
+
+
+class DocumentUploadLimitTests(SimpleTestCase):
+    def test_document_at_the_limit_is_accepted(self):
+        uploaded_file = SimpleNamespace(size=MAX_DOCUMENT_SIZE)
+
+        self.assertIsNone(document_size_error(uploaded_file))
+
+    def test_document_over_the_limit_is_rejected(self):
+        uploaded_file = SimpleNamespace(size=MAX_DOCUMENT_SIZE + 1)
+
+        self.assertEqual(document_size_error(uploaded_file), DOCUMENT_SIZE_ERROR)
+
+    def test_image_at_the_limit_is_accepted(self):
+        uploaded_file = SimpleNamespace(size=MAX_IMAGE_SIZE)
+
+        self.assertIsNone(image_size_error(uploaded_file))
+
+    def test_image_over_the_limit_is_rejected(self):
+        uploaded_file = SimpleNamespace(size=MAX_IMAGE_SIZE + 1)
+
+        self.assertEqual(image_size_error(uploaded_file), IMAGE_SIZE_ERROR)
 
 
 class AssociateDocumentTests(SimpleTestCase):

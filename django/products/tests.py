@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from django.test import SimpleTestCase
 
-from .views import _build_purchase_schedule, _product_due_dates, _split_amount
+from .views import _build_purchase_schedule, _product_due_dates, _split_amount, _validate_product_image
 
 
 class PurchaseScheduleTests(SimpleTestCase):
@@ -33,6 +33,10 @@ class PurchaseScheduleTests(SimpleTestCase):
 			_split_amount(Decimal('1200.00'), 12),
 			[Decimal('100.00')] * 12,
 		)
+
+	def test_product_image_rejects_files_over_5_mb(self):
+		with self.assertRaisesRegex(ValueError, '5 MB'):
+			_validate_product_image(SimpleNamespace(size=5 * 1024 * 1024 + 1))
 
 	def make_product(self, ajustar_atrasadas=0):
 		return SimpleNamespace(

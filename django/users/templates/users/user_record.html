@@ -237,8 +237,9 @@
                     <h3 id="add-document-heading">Adicionar documento</h3>
                     <label for="document-description">Descrição</label>
                     <input type="text" id="document-description" name="descricao" maxlength="30" required>
-                    <label for="document-file">Arquivo PDF ou JPG</label>
+                    <label for="document-file">Arquivo PDF ou JPG (imagens acima de 5 MB serão compactadas; PDFs até 100 MB)</label>
                     <input type="file" id="document-file" name="arquivo" accept=".pdf,.jpg,.jpeg,application/pdf,image/jpeg" required>
+                    <small data-document-upload-status aria-live="polite"></small>
                     <div class="action-buttons">
                         <button type="submit" class="save-button">Adicionar</button>
                         <button type="button" class="cancel-button" id="close-add-document">Cancelar</button>
@@ -247,8 +248,39 @@
             </dialog>
             <script>
                 const addDocumentDialog = document.getElementById('add-document-dialog');
+                const addDocumentForm = addDocumentDialog.querySelector('form');
+                const documentFileInput = document.getElementById('document-file');
+                const documentUploadStatus = addDocumentForm.querySelector('[data-document-upload-status]');
+                const addDocumentSubmit = addDocumentForm.querySelector('[type="submit"]');
+                let isPreparingDocument = false;
                 document.getElementById('open-add-document')?.addEventListener('click', () => addDocumentDialog.showModal());
                 document.getElementById('close-add-document')?.addEventListener('click', () => addDocumentDialog.close());
+                documentFileInput.addEventListener('change', async () => {
+                    const selectedFile = documentFileInput.files[0];
+                    if (!selectedFile) return;
+                    isPreparingDocument = true;
+                    addDocumentSubmit.disabled = true;
+                    documentUploadStatus.textContent = 'Preparando arquivo...';
+                    try {
+                        const preparedFile = await window.uploadFileUtils.prepareFile(selectedFile);
+                        if (preparedFile !== selectedFile) {
+                            window.uploadFileUtils.setInputFiles(documentFileInput, [preparedFile]);
+                        }
+                    } catch (error) {
+                        window.alert(error.message || 'Não foi possível preparar o arquivo selecionado.');
+                        documentFileInput.value = '';
+                    } finally {
+                        isPreparingDocument = false;
+                        addDocumentSubmit.disabled = false;
+                        documentUploadStatus.textContent = '';
+                    }
+                });
+                addDocumentForm.addEventListener('submit', (event) => {
+                    if (isPreparingDocument) {
+                        event.preventDefault();
+                        window.alert('Aguarde a preparação do arquivo antes de enviar.');
+                    }
+                });
             </script>
         {% endif %}
 

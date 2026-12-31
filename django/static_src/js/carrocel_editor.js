@@ -5,7 +5,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const imageInput = document.getElementById('carousel-image-input');
     const addImagesButton = document.getElementById('add-carousel-images');
     const previews = document.querySelector('[data-carousel-image-previews]');
-    if (!form || !editor || !textInput || !imageInput || !addImagesButton || !previews) return;
+    const compressionStatus = document.querySelector('[data-image-compression-status]');
+    if (!form || !editor || !textInput || !imageInput || !addImagesButton || !previews || !compressionStatus) return;
     addImagesButton.addEventListener('click', () => imageInput.click());
 
     document.querySelectorAll('[data-format]').forEach((button) => {
@@ -29,6 +30,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let newFiles = [];
     let previewObjectUrls = [];
+    let isProcessingImages = false;
     const existingCount = () => previews.querySelectorAll('[data-existing-image]').length;
 
     const renderNewImages = () => {
@@ -59,7 +61,7 @@ document.addEventListener('DOMContentLoaded', () => {
         imageInput.files = transfer.files;
     };
 
-    imageInput.addEventListener('change', () => {
+    imageInput.addEventListener('change', async () => {
         const selectedFiles = [...imageInput.files];
         const combinedFiles = [...newFiles, ...selectedFiles];
         if (existingCount() + combinedFiles.length > 10) {
@@ -67,8 +69,23 @@ document.addEventListener('DOMContentLoaded', () => {
             renderNewImages();
             return;
         }
-        newFiles = combinedFiles;
-        renderNewImages();
+        isProcessingImages = true;
+        addImagesButton.disabled = true;
+        form.querySelector('[type="submit"]').disabled = true;
+        compressionStatus.textContent = 'Preparando imagens; arquivos acima de 5 MB serão compactados...';
+        try {
+            const compressedFiles = await window.uploadFileUtils.prepareFiles(selectedFiles);
+            newFiles = [...newFiles, ...compressedFiles];
+            renderNewImages();
+        } catch (error) {
+            window.alert(error.message || 'Não foi possível preparar as imagens selecionadas.');
+            renderNewImages();
+        } finally {
+            isProcessingImages = false;
+            addImagesButton.disabled = false;
+            form.querySelector('[type="submit"]').disabled = false;
+            compressionStatus.textContent = '';
+        }
     });
 
     previews.querySelectorAll('[data-remove-existing-image]').forEach((button) => {
@@ -77,7 +94,11 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    form.addEventListener('submit', () => {
+    form.addEventListener('submit', (event) => {
+        if (isProcessingImages) {
+            event.preventDefault();
+            return;
+        }
         textInput.value = editor.innerHTML;
     });
 });

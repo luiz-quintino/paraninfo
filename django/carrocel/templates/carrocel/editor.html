@@ -48,9 +48,10 @@
         </div>
 
         <section class="carousel-image-editor">
-            <label for="carousel-image-input">Imagens (JPG, PNG ou WEBP; até 10 imagens e 10 MB por imagem)</label>
+            <label for="carousel-image-input">Imagens (JPG, PNG ou WEBP; até 10 imagens. Arquivos acima de 5 MB serão compactados antes do envio)</label>
             <button type="button" class="carousel-add-image-button" id="add-carousel-images">Adicionar imagem</button>
             <input id="carousel-image-input" type="file" name="images" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" multiple hidden>
+            <p class="carousel-image-compression-status" data-image-compression-status role="status" aria-live="polite"></p>
             <div class="carousel-image-previews" data-carousel-image-previews>
                 {% for image in existing_images %}
                     <div class="carousel-image-preview" data-existing-image>
@@ -68,5 +69,5 @@
         </div>
     </form>
 </div>
-<script src="{% static 'carrocel_editor.js' %}" defer></script>
+<script src="{% static 'carrocel_editor.js' %}?v=2" defer></script>
 {% endblock %}

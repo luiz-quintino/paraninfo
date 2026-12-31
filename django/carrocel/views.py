@@ -25,6 +25,7 @@ from .models import tbCarrocel, tbCarrocelLike, tbComentario, tbImg
 from .rich_text import sanitize_rich_text
 from .services import has_visible_carousels, visible_carousels
 from enquetes.services import popup_enquetes
+from upload_limits import image_size_error
 
 
 logger = logging.getLogger(__name__)
@@ -34,7 +35,6 @@ IMAGE_FORMATS = {
     '.png': 'PNG',
     '.webp': 'WEBP',
 }
-MAX_IMAGE_SIZE = 10 * 1024 * 1024
 MAX_CAROUSEL_IMAGES = 10
 
 
@@ -244,8 +244,9 @@ def _validate_image(uploaded_file):
     expected_format = IMAGE_FORMATS.get(extension)
     if not expected_format:
         raise ValueError('Use imagens JPG, PNG ou WEBP.')
-    if uploaded_file.size > MAX_IMAGE_SIZE:
-        raise ValueError('Cada imagem deve ter no máximo 10 MB.')
+    size_error = image_size_error(uploaded_file)
+    if size_error:
+        raise ValueError(size_error)
 
     try:
         with warnings.catch_warnings():

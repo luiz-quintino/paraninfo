@@ -35,6 +35,7 @@ from utils import  convert_date, save_log, get_user_by_responsible_name, is_app_
 from .services.imports import process_sicoob_input_txt, process_sicoob_input_xls, import_boletos_xls, identify_transaction
 from .attachments import get_comprovante_details, get_media_file_path
 from products.models import tbMediaFiles
+from upload_limits import document_size_error, image_size_error
                     
 from config.menus import    MENU_VOLTAR, \
                             MENU_BALANCE_IMPORTAR_EXTRATO, \
@@ -1122,6 +1123,13 @@ def upload_extrato_comprovante(request, extrato_id):
     if extension.lower() not in {'.pdf', '.jpg', '.jpeg'}:
         return JsonResponse({'error': 'O arquivo deve estar no formato PDF ou JPG.'}, status=400)
 
+    size_error = (
+        document_size_error(uploaded_file) if extension.lower() == '.pdf'
+        else image_size_error(uploaded_file)
+    )
+    if size_error:
+        return JsonResponse({'error': size_error}, status=400)
+
     header = uploaded_file.read(8)
     uploaded_file.seek(0)
     valid_pdf = extension.lower() == '.pdf' and header.startswith(b'%PDF-')
@@ -1328,6 +1336,20 @@ def transaction_view(request):
     # POST request para upload de arquivo Excel
     if request.method == 'POST' and 'file' in request.FILES:
         file = request.FILES['file']            # Nome original do arquivo
+        size_error = document_size_error(file)
+        if size_error:
+            message['text'] = size_error
+            message['type'] = MESSAGE_TYPE_ERROR
+            return render(request, 'transaction.html', {
+                'is_dataframe_empty': True,
+                'menu_options': menu_options,
+                'message': message,
+                'file_name': file.name,
+                'dataframe': None,
+                'dataframe_rows': [],
+                'nome_banco': nome_banco,
+                'show_import': show_import,
+            })
         fs = FileSystemStorage()
         filename = fs.save(file.name, file)     # Novo nome para o arquivo, salvo no servidor
         file_path = fs.path(filename)           # Caminho completo do arquivo salvo

@@ -332,21 +332,52 @@
         syncPlans();
     });
 
-    document.getElementById('product-image').addEventListener('change', (event) => {
-        const preview = document.getElementById('product-image-preview');
-        const file = event.target.files[0];
+    const imageInput = document.getElementById('product-image');
+    const imagePreview = document.getElementById('product-image-preview');
+    const imageStatus = form.querySelector('[data-image-upload-status]');
+    const submitButtons = [...form.querySelectorAll('button[type="submit"]')];
+    let isPreparingImage = false;
+
+    imageInput.addEventListener('change', async () => {
+        const file = imageInput.files[0];
         if (!file) {
-            preview.hidden = true;
-            preview.removeAttribute('src');
+            if (!imagePreview.dataset.existingImage) {
+                imagePreview.hidden = true;
+                imagePreview.removeAttribute('src');
+            }
             return;
         }
-        if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl);
-        preview.dataset.objectUrl = URL.createObjectURL(file);
-        preview.src = preview.dataset.objectUrl;
-        preview.hidden = false;
+        isPreparingImage = true;
+        submitButtons.forEach((button) => { button.disabled = true; });
+        imageStatus.textContent = 'Preparando imagem; arquivos acima de 5 MB serão compactados...';
+        try {
+            const preparedFile = await window.uploadFileUtils.prepareFile(file);
+            if (preparedFile !== file) {
+                window.uploadFileUtils.setInputFiles(imageInput, [preparedFile]);
+            }
+            if (imagePreview.dataset.objectUrl) URL.revokeObjectURL(imagePreview.dataset.objectUrl);
+            imagePreview.dataset.objectUrl = URL.createObjectURL(preparedFile);
+            imagePreview.src = imagePreview.dataset.objectUrl;
+            imagePreview.hidden = false;
+        } catch (error) {
+            window.alert(error.message || 'Não foi possível preparar a imagem selecionada.');
+            imageInput.value = '';
+            if (!imagePreview.dataset.existingImage) {
+                imagePreview.hidden = true;
+                imagePreview.removeAttribute('src');
+            }
+        } finally {
+            isPreparingImage = false;
+            submitButtons.forEach((button) => { button.disabled = false; });
+            imageStatus.textContent = '';
+        }
     });
 
     form.addEventListener('submit', (event) => {
+        if (isPreparingImage) {
+            event.preventDefault();
+            return;
+        }
         if (event.submitter?.value === 'cancel') return;
         if (plans.length === 0) {
             event.preventDefault();
