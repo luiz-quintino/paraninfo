@@ -1,4 +1,8 @@
 import os
+import logging
+
+
+logger = logging.getLogger(__name__)
 
 """
 The error object uses the class ErrorTrap to store the errors during the read and write process
@@ -49,6 +53,7 @@ def save_file(file_name: str, data: bin) -> bool:
         with open(file_name, 'wb') as data_obj:
             data_obj.write(data)
     except Exception as e:
+        logger.exception('Failed to write file %s.', file_name)
         error_trap.set_error(e)
         return False
     return True
@@ -72,6 +77,7 @@ def open_split(file_name: str, seek=[0], length=[0]) -> list:
                 data_obj.seek(s)
                 data.append(data_obj.read(l))
     except Exception as e:
+        logger.exception('Failed to read file segments from %s.', file_name)
         error_trap.set_error(e)
         return ['' for i in range(len(seek))]
     return data
@@ -90,6 +96,7 @@ def open_file(file_name: str, length=0) -> bin:
             else:
                 data = data_obj.read()
     except Exception as e:
+        logger.exception('Failed to read file %s.', file_name)
         error_trap.set_error(e)
         return b''
     return data

@@ -1,9 +1,11 @@
 from django.shortcuts import render, redirect
+from django.contrib import messages
 from django.core.files.storage import FileSystemStorage
 from django.contrib.auth.decorators import user_passes_test, login_required
 from django.shortcuts import render, get_object_or_404, redirect
 from django.db.models import OuterRef, Subquery
 from django.db import transaction as db_transaction
+from django.db import DatabaseError
 from django.http import (
     FileResponse,
     Http404,
@@ -15,13 +17,14 @@ from django.shortcuts import get_object_or_404
 from django.db.models import Q
 from django.conf import settings
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 import uuid
 import pandas as pd
 import json
 import os
 import re
+import logging
 from .models import lsttransacao, tbExtratoConfig, tbExtrato, tbBoleto, tbComissao, lstBoletoStatus
 from users.models import tbAssociados
 from config.constants import MESSAGE_TYPE_INFO, \
@@ -30,7 +33,16 @@ from config.constants import MESSAGE_TYPE_INFO, \
                                         MESSAGE_TYPE_SUCCESS, \
                                             MESSAGE_TYPE_CONFIRM
 
-from utils import  convert_date, save_log, get_user_by_responsible_name, is_app_admin, is_admin, user_role, ATIVO
+from utils import (
+    convert_date,
+    log_exception_and_save,
+    save_log,
+    get_user_by_responsible_name,
+    is_app_admin,
+    is_admin,
+    user_role,
+    ATIVO,
+)
 
 from .services.imports import process_sicoob_input_txt, process_sicoob_input_xls, import_boletos_xls, identify_transaction
 from .attachments import get_comprovante_details, get_media_file_path
@@ -59,6 +71,7 @@ from config.menus import    MENU_VOLTAR, \
 ASSOCIATION_ROLES = {'presidente', 'vice-presidente', 'tesoureiro'}
 REVIEW_ROLES = {'presidente', 'vice-presidente', 'conselho fiscal'}
 FINANCE_ROLES = ASSOCIATION_ROLES | REVIEW_ROLES
+logger = logging.getLogger(__name__)
 
 
 def parse_duplicate_ids(value):
@@ -609,6 +622,31 @@ def boleto_view(request):
 
 @login_required()
 def analise_movimentacao_view(request):
+    if request.method != 'POST':
+        return _analise_movimentacao_view(request)
+
+    try:
+        if not has_finance_role(request):
+            return HttpResponseForbidden('Você não tem permissão para consultar movimentações.')
+        with db_transaction.atomic():
+            return _analise_movimentacao_view(request)
+    except DatabaseError as error:
+        error_log_ids = log_exception_and_save(
+            request,
+            error,
+            logger,
+            'Falha ao processar alterações da análise de movimentações.',
+        )
+        reference = (
+            f' Informe ao administrador o ID do log: {", ".join(map(str, error_log_ids))}.'
+            if error_log_ids
+            else ' Procure o administrador para verificar o erro.'
+        )
+        messages.error(request, f'Não foi possível concluir a operação.{reference}')
+        return redirect(request.path)
+
+
+def _analise_movimentacao_view(request):
     """
         Analisa as movimentações financeiras do extrato bancário
     """
@@ -1185,24 +1223,73 @@ def upload_extrato_comprovante(request, extrato_id):
         if destination:
             try:
                 destination.unlink(missing_ok=True)
-            except OSError:
-                pass
+            except OSError as cleanup_error:
+                cleanup_ids = log_exception_and_save(
+                    request,
+                    cleanup_error,
+                    logger,
+                    f'Não foi possível remover upload de comprovante incompleto: {destination}.',
+                )
+                return JsonResponse({
+                    'error': 'Registro de extrato não encontrado.',
+                    'warning': 'O arquivo temporário não pôde ser removido.',
+                    'error_log_ids': cleanup_ids,
+                }, status=404)
         return JsonResponse({'error': 'Registro de extrato não encontrado.'}, status=404)
-    except Exception:
+    except (DatabaseError, OSError) as error:
+        error_log_ids = []
         if destination:
             try:
                 destination.unlink(missing_ok=True)
-            except OSError:
-                pass
-        return JsonResponse({'error': 'Não foi possível salvar o comprovante.'}, status=500)
+            except OSError as cleanup_error:
+                error_log_ids.extend(log_exception_and_save(
+                    request,
+                    cleanup_error,
+                    logger,
+                    f'Não foi possível remover upload incompleto: {destination}.',
+                ))
+        error_log_ids.extend(log_exception_and_save(
+            request,
+            error,
+            logger,
+            f'Falha ao salvar comprovante do extrato {extrato_id}.',
+        ))
+        response = {'error': 'Não foi possível salvar o comprovante.'}
+        if error_log_ids:
+            response['message'] = (
+                f'Procure o administrador e informe o ID do log: '
+                f'{", ".join(map(str, error_log_ids))}.'
+            )
+            response['error_log_ids'] = error_log_ids
+        else:
+            response['message'] = 'Procure o administrador para verificar o erro.'
+        return JsonResponse(response, status=500)
 
+    cleanup_warning = None
+    cleanup_error_log_ids = []
     if old_file_path and old_file_path != destination:
         try:
             old_file_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        except OSError as error:
+            cleanup_error_log_ids = log_exception_and_save(
+                request,
+                error,
+                logger,
+                f'Não foi possível remover comprovante antigo: {old_file_path}.',
+            )
+            cleanup_warning = 'O comprovante foi atualizado, mas o arquivo anterior não pôde ser removido.'
 
-    return JsonResponse({'success': True, 'comprovante': get_comprovante_details(extrato)})
+    response = {'success': True, 'comprovante': get_comprovante_details(extrato)}
+    if cleanup_warning:
+        response['warning'] = cleanup_warning
+        if cleanup_error_log_ids:
+            response['message'] = (
+                f'Procure o administrador e informe o ID do log: '
+                f'{", ".join(map(str, cleanup_error_log_ids))}.'
+            )
+        else:
+            response['message'] = 'Procure o administrador para verificar o erro.'
+    return JsonResponse(response)
 
 
 @login_required()
@@ -1219,19 +1306,34 @@ def edit_extrato_view(request):
         )
 
         if request.method == 'POST':
-            extrato.data = request.POST.get('date')
-            extrato.documento = request.POST.get('doc')
-            extrato.historico = request.POST.get('description')
-            extrato.valor_credito = request.POST.get('credit')
-            extrato.valor_debito = request.POST.get('debit')
-            extrato.anotacao = request.POST.get('note')
-            extrato.save()
-
-            log_id = save_log(request,
-                                description='tbExtrato',
-                                evento_log_id=17  # log: Edita extrato
-                            )
-
+            try:
+                with db_transaction.atomic():
+                    extrato.data = request.POST.get('date')
+                    extrato.documento = request.POST.get('doc')
+                    extrato.historico = request.POST.get('description')
+                    extrato.valor_credito = request.POST.get('credit')
+                    extrato.valor_debito = request.POST.get('debit')
+                    extrato.anotacao = request.POST.get('note')
+                    extrato.save()
+                    save_log(
+                        request,
+                        description='tbExtrato',
+                        evento_log_id=17,
+                    )
+            except DatabaseError as error:
+                error_log_ids = log_exception_and_save(
+                    request,
+                    error,
+                    logger,
+                    f'Falha ao editar extrato {extrato_id}.',
+                )
+                reference = (
+                    f'Procure o administrador e informe o ID do log: '
+                    f'{", ".join(map(str, error_log_ids))}.'
+                    if error_log_ids
+                    else 'Procure o administrador para verificar o erro.'
+                )
+                messages.error(request, f'Não foi possível editar a movimentação. {reference}')
             return redirect('transaction')
 
         return render(request, 'edit_extrato.html', {'extrato': extrato})
@@ -1275,31 +1377,54 @@ def entrada_manual_view(request):
             error = 'Data inválida. Por favor, insira uma data válida no formato dd/mm/yyyy.'   
         
         else:
-            log_id = save_log(request,
-                description='tbExtrato-registro manual',
-                evento_log_id=9  # log: Entrada manual de extrato
-            )
+            try:
+                credito_value = Decimal(credito.replace(',', '.')) if credito else None
+                debito_value = Decimal(debito.replace(',', '.')) if debito else None
+                if any(
+                    value is not None and (not value.is_finite() or value < 0)
+                    for value in (credito_value, debito_value)
+                ):
+                    raise ValueError('Informe um valor financeiro válido e não negativo.')
 
-            # Cria uma nova entrada de extrato
-            novo_extrato = tbExtrato(
-                comissao_id=request.comissao if request.comissao else 1,  # Valor padrão para comissao_id
-                data=data_formatada,
-                documento=documento,
-                historico=historico,
-                credito=Decimal(credito.replace(',', '.')) if credito else None,
-                debito=Decimal(debito.replace(',', '.')) if debito else None,
-                nome=nome,
-                nota=nota,
-                transacao_id=transacao_id,
-                log_registro_id=log_id,  # Usa o ID do log criado
-            )
-            
-            novo_extrato.save()
-
-            sucesso = True
-            message = 'Registro manual salvo com sucesso.'
-            # limpa request
-            request.POST = None
+                with db_transaction.atomic():
+                    log_id = save_log(
+                        request,
+                        description='tbExtrato-registro manual',
+                        evento_log_id=9,
+                    )
+                    novo_extrato = tbExtrato(
+                        comissao_id=request.comissao if request.comissao else 1,
+                        data=data_formatada,
+                        documento=documento,
+                        historico=historico,
+                        credito=credito_value,
+                        debito=debito_value,
+                        nome=nome,
+                        nota=nota,
+                        transacao_id=transacao_id,
+                        log_registro_id=log_id,
+                    )
+                    novo_extrato.save()
+            except (InvalidOperation, ValueError):
+                error = 'Informe valores válidos para a movimentação manual.'
+            except DatabaseError as exception:
+                error_log_ids = log_exception_and_save(
+                    request,
+                    exception,
+                    logger,
+                    'Falha ao salvar movimentação manual.',
+                )
+                reference = (
+                    f'Procure o administrador e informe o ID do log: '
+                    f'{", ".join(map(str, error_log_ids))}.'
+                    if error_log_ids
+                    else 'Procure o administrador para verificar o erro.'
+                )
+                error = f'Não foi possível salvar a movimentação. {reference}'
+            else:
+                sucesso = True
+                message = 'Registro manual salvo com sucesso.'
+                request.POST = None
 
     context = {
                 'menu_options': menu_options,
@@ -1441,78 +1566,77 @@ def importacao_view(request):
 
     # Processa linhas duplicadas se houver
     if request.method == 'POST':
-        
         linhas_aceitas = request.POST.get('linhasAceitas', '[]')
         try:
-            # Verifica se o valor é um JSON válido
-            if linhas_aceitas:
-                linhas_aceitas = json.loads(linhas_aceitas)
-
-            if not isinstance(linhas_aceitas, list):  # Garantir que seja uma lista
-                linhas_aceitas = []
-
-        except json.JSONDecodeError:
-            error = "Erro ao desserializar 'linhasAceitas'"
-            duplicadas = None
-            novas_linhas = []
-            linhas_aceitas = []  # Define como lista vazia em caso de erro
-
-        for linha in linhas_aceitas:
-            novas_linhas.append(duplicadas[linha - 1])
-
-        duplicadas = []
+            accepted_indices = json.loads(linhas_aceitas or '[]')
+            if (
+                not isinstance(accepted_indices, list)
+                or any(type(index) is not int for index in accepted_indices)
+                or len(set(accepted_indices)) != len(accepted_indices)
+                or any(index < 1 or index > len(duplicadas or []) for index in accepted_indices)
+            ):
+                raise ValueError('A seleção das linhas do extrato é inválida.')
+        except (json.JSONDecodeError, ValueError) as parse_error:
+            error = str(parse_error) or "Erro ao desserializar 'linhasAceitas'."
+            accepted_indices = None
+        if accepted_indices is not None:
+            novas_linhas.extend((duplicadas or [])[index - 1] for index in accepted_indices)
+            duplicadas = []
 
     else:
         pass
 
-    if not duplicadas and novas_linhas:
-        # Grava os dados do extrato na tabela tbExtrato
-
-        # registra log
-        log_id = save_log(request,
-            f'tbExtrato: {len(novas_linhas)} novos registros',
-            evento_log_id = 8  # log: Novo extrato importado
-            )
-
-        novas_linhas_db = []
-        for linha in novas_linhas:
-            # Converter o formato da data de dd/mm/yyyy para yyyy-mm-dd
-            data = convert_date(linha.get('data', None))  # Função utilitária para converter a data
-
-            novas_linhas_db.append(tbExtrato(
-            comissao_id=request.comissao if request.comissao else 1,  # Valor padrão para comissao_id
-            data=data if data else None,  # Tratar valores vazios
-            documento=linha.get('documento', None),
-            historico=linha.get('historico', None),
-            credito=linha.get('credito', None) if linha.get('credito', None) != '' else None,  # Tratar valores vazios
-            debito=linha.get('debito', None) if linha.get('debito', None) != '' else None,
-            tipo=linha.get('tipo', None),
-            nome=linha.get('nome', None),
-            nota=linha.get('nota', None),
-            cpf=linha.get('cpf', None),
-            saldo=linha.get('saldo', None) if linha.get('saldo', None) != '' else None,
-            log_registro_id=log_id,
-        ))
-        
-        duplicadas = None
-            
-        # Verifica se há novas linhas para salvar no banco de dados
-        if novas_linhas_db:
-            # Salvar as novas linhas no banco de dados
-            try:
+    if not error and not duplicadas and novas_linhas:
+        try:
+            with db_transaction.atomic():
+                log_id = save_log(
+                    request,
+                    f'tbExtrato: {len(novas_linhas)} novos registros',
+                    evento_log_id=8,
+                )
+                novas_linhas_db = []
+                for linha in novas_linhas:
+                    data = convert_date(linha.get('data'))
+                    novas_linhas_db.append(tbExtrato(
+                        comissao_id=request.comissao if request.comissao else 1,
+                        data=data if data else None,
+                        documento=linha.get('documento'),
+                        historico=linha.get('historico'),
+                        credito=linha.get('credito') or None,
+                        debito=linha.get('debito') or None,
+                        tipo=linha.get('tipo'),
+                        nome=linha.get('nome'),
+                        nota=linha.get('nota'),
+                        cpf=linha.get('cpf'),
+                        saldo=linha.get('saldo') or None,
+                        log_registro_id=log_id,
+                    ))
                 tbExtrato.objects.bulk_create(novas_linhas_db)
-                message['text'] =  f'Importação completada com sucesso.\nForam adicionados {len(novas_linhas_db)} novos registros de extrato ao bando de dados.'
-                message['type'] = MESSAGE_TYPE_SUCCESS
-                message['function'] = "loadPage('/transaction/analise-movimentacao')"
-            except Exception as e:
-                error = f'Erro ao importar: {str(e)}'
+        except (DatabaseError, InvalidOperation, TypeError, ValueError, KeyError) as exception:
+            error_log_ids = log_exception_and_save(
+                request,
+                exception,
+                logger,
+                'Falha ao importar movimentações do extrato.',
+            )
+            reference = (
+                f'Informe ao administrador o ID do log: {", ".join(map(str, error_log_ids))}.'
+                if error_log_ids
+                else 'Procure o administrador para verificar o erro.'
+            )
+            error = f'Não foi possível importar as movimentações. {reference}'
         else:
-            error = 'Erro ao adicionar registros ao banco de dados.'
-
-        # Limpar variáveis de sessão após o processamento
-        request.session.pop('dataframe', None)
-        request.session.pop('duplicadas', None)
-        request.session.pop('novas_linhas', None)
+            message['text'] = (
+                f'Importação completada com sucesso.\nForam adicionados '
+                f'{len(novas_linhas_db)} novos registros de extrato ao banco de dados.'
+            )
+            message['type'] = MESSAGE_TYPE_SUCCESS
+            message['function'] = "loadPage('/transaction/analise-movimentacao')"
+            request.session.pop('dataframe', None)
+            request.session.pop('duplicadas', None)
+            request.session.pop('novas_linhas', None)
+            duplicadas = None
+            novas_linhas = []
     
     elif not duplicadas and not error:
         # Se não houver duplicadas e nenhuma nova linha, exibe mensagem

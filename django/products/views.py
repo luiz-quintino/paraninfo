@@ -1,5 +1,6 @@
 import calendar
 import json
+import logging
 import os
 import unicodedata
 from html import escape
@@ -8,12 +9,13 @@ from email.mime.image import MIMEImage
 from email.utils import formataddr, parseaddr
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from smtplib import SMTPException
 
 from django.core.mail import EmailMultiAlternatives
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import Max
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -22,9 +24,36 @@ from users.models import tbAssociados
 
 from .models import lstParcelas, tbCompra, tbMediaFiles, tbParcelamento, tbPlanoPagamentoProduto, tbProduto
 from config.menus import menu_url, MENU_VOLTAR, MENU_PRODUTOS_INCLUIR, MENU_PRODUTOS_USER
-from utils import save_log, is_admin, is_app_admin, user_role
+from utils import log_exception_and_save, save_log, is_admin, is_app_admin, user_role
 from email_app.manage_email import purchase_mail, purchase_approved_mail
 from upload_limits import image_size_error
+
+logger = logging.getLogger(__name__)
+
+
+def _cleanup_saved_image(request, image_path):
+	if not image_path:
+		return []
+	try:
+		image_path.unlink(missing_ok=True)
+	except OSError as error:
+		return log_exception_and_save(
+			request,
+			error,
+			logger,
+			f'Não foi possível remover imagem temporária: {image_path}.',
+		)
+	return []
+
+
+def _admin_error_reference(error_log_ids):
+	if error_log_ids:
+		return (
+			f'Procure o administrador e informe o ID do log: '
+			f'{", ".join(map(str, error_log_ids))}.'
+		)
+	return 'Procure o administrador para verificar o erro.'
+
 
 def get_associado(request):
 	return get_object_or_404(tbAssociados, uuid=request.user.last_name)
@@ -244,7 +273,37 @@ def product_list(request, UUID=None):
 					)
 
 				messages.success(request, 'Compra registrada com sucesso. Aprovação pendente.')
-				sending_email = purchase_mail (purchase_schedule, product, quantity, request, associado)
+				try:
+					email_error = purchase_mail(
+						purchase_schedule,
+						product,
+						quantity,
+						request,
+						associado,
+					)
+				except (
+					DatabaseError,
+					IndexError,
+					KeyError,
+					OSError,
+					SMTPException,
+					UnicodeError,
+					ValueError,
+				) as error:
+					error_log_ids = log_exception_and_save(
+						request,
+						error,
+						logger,
+						f'Falha ao preparar email da compra do produto {product.id}.',
+					)
+					messages.warning(
+						request,
+						f'Compra registrada, mas o email não pôde ser preparado. '
+						f'{_admin_error_reference(error_log_ids)}',
+					)
+				else:
+					if email_error:
+						messages.warning(request, email_error['text'])
 				
 				# payment_text = ''.join([' '.join(['   ',f'{str(compra['number']):2}:',str(compra['due_date'].strftime("%d/%m/%Y")), f'R${compra["value"]:>8.2f}', '\n']) for compra in purchase_schedule])
 				# email_error = False
@@ -592,12 +651,6 @@ def product_new(request):
 			uploaded_image = request.FILES.get('imagem')
 			image_extension = _validate_product_image(uploaded_image) if uploaded_image else None
 			
-			# cria log
-			log_id = save_log(request,
-				description='tbProduto',
-				evento_log_id=14  # log: Adicionado novo produto 
-			)
-
 			product = tbProduto(
 				produto=name,
 				descricao=description,
@@ -611,10 +664,15 @@ def product_new(request):
 				dia_vencimento=due_day,
 				ajustar_atrasadas=int(request.POST.get('adjust')),
 				ativo=int(request.POST.get('ativo')),
-				log_id=log_id
+				log_id=0
 			)
 
 			with transaction.atomic():
+				product.log_id = save_log(
+					request,
+					description='tbProduto',
+					evento_log_id=14,
+				)
 				# Reserve the first payment-group number before inserting the product;
 				# tbProduto.plano_pagamento_id is NOT NULL in the database.
 				list(lstParcelas.objects.select_for_update().order_by('id'))
@@ -670,24 +728,47 @@ def product_new(request):
 					next_plan_number += 1
 					
 		except (InvalidOperation, TypeError, json.JSONDecodeError):
-			if saved_image_path:
-				saved_image_path.unlink(missing_ok=True)
+			_cleanup_saved_image(request, saved_image_path)
 			messages.error(request, 'Não foi possível salvar. Confira os dados e os planos de pagamento informados.')
 		except IntegrityError as error:
-			if saved_image_path:
-				saved_image_path.unlink(missing_ok=True)
+			error_log_ids = _cleanup_saved_image(request, saved_image_path)
+			error_log_ids.extend(log_exception_and_save(
+				request,
+				error,
+				logger,
+				'Falha de integridade ao cadastrar produto e planos.',
+			))
 			messages.error(
 				request,
-				f'Falha de integridade ao gravar produto/plano: {error}',
+				f'Não foi possível cadastrar o produto. {_admin_error_reference(error_log_ids)}',
 			)
 		except ValueError as error:
-			if saved_image_path:
-				saved_image_path.unlink(missing_ok=True)
+			_cleanup_saved_image(request, saved_image_path)
 			messages.error(request, str(error))
-		except OSError:
-			if saved_image_path:
-				saved_image_path.unlink(missing_ok=True)
-			messages.error(request, 'Não foi possível salvar o arquivo da imagem no diretório de mídia.')
+		except DatabaseError as error:
+			error_log_ids = _cleanup_saved_image(request, saved_image_path)
+			error_log_ids.extend(log_exception_and_save(
+				request,
+				error,
+				logger,
+				'Falha de banco de dados ao cadastrar produto e planos.',
+			))
+			messages.error(
+				request,
+				f'Não foi possível cadastrar o produto. {_admin_error_reference(error_log_ids)}',
+			)
+		except OSError as error:
+			error_log_ids = _cleanup_saved_image(request, saved_image_path)
+			error_log_ids.extend(log_exception_and_save(
+				request,
+				error,
+				logger,
+				'Falha ao gravar a imagem do produto.',
+			))
+			messages.error(
+				request,
+				f'Não foi possível salvar o arquivo da imagem. {_admin_error_reference(error_log_ids)}',
+			)
 		else:
 			messages.success(request, 'Produto e planos de pagamento cadastrados com sucesso.')
 			return redirect('products:product_list')
@@ -947,21 +1028,53 @@ def product_edit(request, product_id):
 					tbPlanoPagamentoProduto.objects.filter(id__in=links_to_remove).delete()
 				product.plano_pagamento_id = first_plan_number
 
+				save_log(
+					request,
+					description='tbProduto',
+					evento_log_id=18,
+				)
 				product.save(force_update=True)
 		except (InvalidOperation, TypeError, ValueError, json.JSONDecodeError) as error:
-			if saved_image_path:
-				saved_image_path.unlink(missing_ok=True)
+			_cleanup_saved_image(request, saved_image_path)
 			messages.error(request, str(error) or 'Confira os dados informados.')
-		except (IntegrityError, OSError) as error:
-			if saved_image_path:
-				saved_image_path.unlink(missing_ok=True)
-			messages.error(request, f'Não foi possível salvar o produto: {error}')
+		except IntegrityError as error:
+			error_log_ids = _cleanup_saved_image(request, saved_image_path)
+			error_log_ids.extend(log_exception_and_save(
+				request,
+				error,
+				logger,
+				'Falha de integridade ao editar produto e planos.',
+			))
+			messages.error(
+				request,
+				f'Não foi possível salvar o produto. {_admin_error_reference(error_log_ids)}',
+			)
+		except DatabaseError as error:
+			error_log_ids = _cleanup_saved_image(request, saved_image_path)
+			error_log_ids.extend(log_exception_and_save(
+				request,
+				error,
+				logger,
+				'Falha de banco de dados ao editar produto e planos.',
+			))
+			messages.error(
+				request,
+				f'Não foi possível salvar o produto. {_admin_error_reference(error_log_ids)}',
+			)
+		except OSError as error:
+			error_log_ids = _cleanup_saved_image(request, saved_image_path)
+			error_log_ids.extend(log_exception_and_save(
+				request,
+				error,
+				logger,
+				'Falha ao gravar imagem do produto durante edição.',
+			))
+			messages.error(
+				request,
+				f'Não foi possível salvar a imagem do produto. {_admin_error_reference(error_log_ids)}',
+			)
 		else:
 			messages.success(request, 'Produto editado com sucesso.')
-			log_id = save_log(request,
-							description='tbProduto',
-							evento_log_id=18  # log: Edita produto
-						)
 			return redirect('products:product_list')
 
 	context = {
@@ -984,8 +1097,11 @@ def product_approval(request):
 	associado = get_associado(request)
 
 	if request.method == 'POST':
-		if request.POST.get('action'):
-			action, record_id = request.POST.get('action').split(', ')
+		try:
+			action, record_id = request.POST.get('action', '').split(', ', 1)
+		except ValueError:
+			messages.error(request, 'Ação de aprovação inválida.')
+			return redirect('products:product_approval')
 
 		purchase = get_object_or_404(tbCompra, pk=record_id, status=tbCompra.STATUS_PENDENTE)
 		
@@ -993,55 +1109,126 @@ def product_approval(request):
 			messages.error(request, 'Ação de aprovação inválida.')
 		else:
 			try:
-				purchase.valor_desconto = Decimal(request.POST.get('valor_desconto', '0') or '0')
-				purchase.valor_acrescimo = Decimal(request.POST.get('valor_acrescimo', '0') or '0')
-				purchase.valor_total = purchase.valor_original + purchase.valor_acrescimo - purchase.valor_desconto
-			except InvalidOperation:
+				discount = Decimal(request.POST.get('valor_desconto', '0') or '0')
+				increase = Decimal(request.POST.get('valor_acrescimo', '0') or '0')
+				if (
+					not discount.is_finite()
+					or not increase.is_finite()
+					or discount < 0
+					or increase < 0
+					or discount > purchase.valor_original + increase
+				):
+					raise ValueError('Informe valores válidos para desconto e acréscimo.')
+			except (InvalidOperation, TypeError, ValueError):
 				messages.error(request, 'Informe valores válidos para desconto e acréscimo.')
 			else:
-				delta = purchase.valor_acrescimo - purchase.valor_desconto 
-				if action == 'approve' and delta != 0:
-					if delta > 0:
-						# adiciona o valor do acréscimo à 1ª parcela
-						parcela = tbParcelamento.objects.filter(plano_pagamento = purchase.plano_pagamento).first()
-						novo_valor = parcela.valor + delta
-						parcela_id = parcela.id
-						tbParcelamento.objects.filter(id=parcela_id).update(valor=novo_valor)
-					
-					else:
-						# deduz o valor do desconto às próximas parcelas
-						parcelas = tbParcelamento.objects.filter(plano_pagamento = purchase.plano_pagamento)
-						delta = -delta
-						for parcela in parcelas:
-							parcela_id = parcela.id
-							if parcela.valor >= delta:
-								novo_valor = parcela.valor - delta
-								delta = Decimal('0.0')
-								tbParcelamento.objects.filter(id=parcela_id).update(valor=novo_valor)
-								continue
+				try:
+					with transaction.atomic():
+						purchase = tbCompra.objects.select_for_update().get(
+							pk=record_id,
+							status=tbCompra.STATUS_PENDENTE,
+						)
+						purchase.valor_desconto = discount
+						purchase.valor_acrescimo = increase
+						purchase.valor_total = (
+							purchase.valor_original + increase - discount
+						)
+						delta = increase - discount
 
-							else:
-								delta = delta - parcela.valor
-								novo_valor = Decimal('0.0')
-								tbParcelamento.objects.filter(id=parcela_id).update(valor=novo_valor)
-						
-						# após a dedução, sobrou valor devido
-						if delta > 0:
-							# TODO erro, sobrou valor
-							pass
-
-				purchase.status = tbCompra.STATUS_APROVADO if action == 'approve' else tbCompra.STATUS_REPROVADO
-				purchase.dt_aprovacao = date.today()
-				purchase.aprovador_associado_id = associado.id
-				purchase.save(force_update=True)
-				messages.success(request, 'Compra aprovada.' if action == 'approve' else 'Compra reprovada.')
-				log_id = save_log(request,
-								description='tbProduto',
-								evento_log_id=19  # log: Compra aprovada 
+						if action == 'approve' and delta != 0:
+							installments = list(
+								tbParcelamento.objects.select_for_update()
+								.filter(plano_pagamento=purchase.plano_pagamento)
+								.order_by('parcela_numero', 'id')
 							)
+							if not installments:
+								raise ValueError('O plano da compra não possui parcelas.')
 
+							if delta > 0:
+								installments[0].valor += delta
+								installments[0].save(update_fields=['valor'])
+							else:
+								remaining_discount = -delta
+								for installment in installments:
+									deducted = min(installment.valor, remaining_discount)
+									installment.valor -= deducted
+									remaining_discount -= deducted
+									installment.save(update_fields=['valor'])
+									if remaining_discount == 0:
+										break
+								if remaining_discount > 0:
+									raise ValueError(
+										'O desconto excede o valor total das parcelas.'
+									)
+
+						purchase.status = (
+							tbCompra.STATUS_APROVADO
+							if action == 'approve'
+							else tbCompra.STATUS_REPROVADO
+						)
+						purchase.dt_aprovacao = date.today()
+						purchase.aprovador_associado_id = associado.id
+						purchase.save(force_update=True)
+						save_log(
+							request,
+							description=f'tbCompra: {purchase.id}',
+							evento_log_id=19,
+						)
+				except ValueError as error:
+					messages.error(request, str(error))
+					return redirect('products:product_approval')
+				except tbCompra.DoesNotExist:
+					messages.error(
+						request,
+						'Esta compra não está mais pendente. Atualize a página e tente novamente.',
+					)
+					return redirect('products:product_approval')
+				except DatabaseError as error:
+					error_log_ids = log_exception_and_save(
+						request,
+						error,
+						logger,
+						f'Falha ao processar aprovação da compra {record_id}.',
+					)
+					messages.error(
+						request,
+						f'Não foi possível processar a compra. '
+						f'{_admin_error_reference(error_log_ids)}',
+					)
+					return redirect('products:product_approval')
+
+				messages.success(request, 'Compra aprovada.' if action == 'approve' else 'Compra reprovada.')
 				compra_result = 'APROVADA' if action == 'approve' else 'REPROVADA'
-				sending_email = purchase_approved_mail (purchase.produto, request, associado, compra_result)
+				try:
+					email_error = purchase_approved_mail(
+						purchase.produto,
+						request,
+						associado,
+						compra_result,
+					)
+				except (
+					DatabaseError,
+					IndexError,
+					KeyError,
+					OSError,
+					SMTPException,
+					UnicodeError,
+					ValueError,
+				) as error:
+					error_log_ids = log_exception_and_save(
+						request,
+						error,
+						logger,
+						f'Falha ao preparar email do resultado da compra {purchase.id}.',
+					)
+					messages.warning(
+						request,
+						f'A compra foi processada, mas o email não pôde ser preparado. '
+						f'{_admin_error_reference(error_log_ids)}',
+					)
+				else:
+					if email_error:
+						messages.warning(request, email_error['text'])
 				return redirect('products:product_approval')
 
 	purchases = tbCompra.objects.filter(status=tbCompra.STATUS_PENDENTE).select_related('produto', 'associado')

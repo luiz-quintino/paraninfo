@@ -1,6 +1,9 @@
+import logging
+import smtplib
 from email.utils import formataddr, parseaddr
 from django.conf import settings
 from django.core.mail import send_mail
+from django.db import DatabaseError
 from config.constants import MESSAGE_TYPE_INFO, \
                              MESSAGE_TYPE_ERROR, \
                              MESSAGE_TYPE_WARNING, \
@@ -12,6 +15,19 @@ from pathlib import Path
 from products.models import tbMediaFiles
 from users.models import tbAssociados
 from html import escape
+from utils import log_exception_and_save
+
+
+logger = logging.getLogger(__name__)
+
+
+def _email_error_message(error_log_ids):
+    if error_log_ids:
+        return (
+            f'Não foi possível enviar o email. Procure o administrador e informe '
+            f'o ID do log: {", ".join(map(str, error_log_ids))}.'
+        )
+    return 'Não foi possível enviar o email. Procure o administrador para verificar o erro.'
 
 #*******************************************************************************************
 # EMAIL_FICHA_DE_INSCRICAO_ATUALIZACAO
@@ -73,15 +89,14 @@ Atenciosamente,
 
 def send_paraninfo_email(request, subject, message_text, recipient_list) -> dict:
     email_error = {}
-    recipient_list = recipient_list if isinstance(recipient_list, list) else [recipient_list]
-    presidente_id = request.session['user_data']['comissao_presidente_id']
-    presidente = tbAssociados.objects.filter(id=presidente_id).first()
-    if presidente and presidente.email and presidente.email not in recipient_list:
-        recipient_list.append(presidente.email)
-            
-    from_address = parseaddr(settings.DEFAULT_FROM_EMAIL)[1]
-	
     try:
+        recipient_list = recipient_list if isinstance(recipient_list, list) else [recipient_list]
+        presidente_id = request.session['user_data']['comissao_presidente_id']
+        presidente = tbAssociados.objects.filter(id=presidente_id).first()
+        if presidente and presidente.email and presidente.email not in recipient_list:
+            recipient_list.append(presidente.email)
+
+        from_address = parseaddr(settings.DEFAULT_FROM_EMAIL)[1]
         send_mail(
             subject=subject,
             message=(message_text),
@@ -89,11 +104,25 @@ def send_paraninfo_email(request, subject, message_text, recipient_list) -> dict
             recipient_list=recipient_list,
             fail_silently=False,
         )
-    except Exception as e:
+    except (
+        DatabaseError,
+        KeyError,
+        OSError,
+        ValueError,
+        UnicodeError,
+        smtplib.SMTPException,
+    ) as error:
+        error_log_ids = log_exception_and_save(
+            request,
+            error,
+            logger,
+            'Falha ao enviar email da aplicação.',
+        )
         email_error = {
             'type': MESSAGE_TYPE_ERROR,
-            'text': f'Não foi possível enviar o email. Erro: {str(e)}',
+            'text': _email_error_message(error_log_ids),
             'title': 'Erro ao enviar email',
+            'error_log_ids': error_log_ids,
         }
 
     return email_error
@@ -158,11 +187,26 @@ def purchase_mail(purchase_schedule, product, quantity, request, associado) -> b
         email.attach_alternative(html_message, 'text/html')
         email.send(fail_silently=False)
 
-    except Exception as e:
+    except (
+        DatabaseError,
+        IndexError,
+        KeyError,
+        OSError,
+        ValueError,
+        UnicodeError,
+        smtplib.SMTPException,
+    ) as error:
+        error_log_ids = log_exception_and_save(
+            request,
+            error,
+            logger,
+            f'Falha ao enviar email de compra do produto {product.id}.',
+        )
         email_error = {
             'type': MESSAGE_TYPE_ERROR,
-            'text': f'Não foi possível enviar o email. Erro: {str(e)}',
+            'text': _email_error_message(error_log_ids),
             'title': 'Erro ao enviar email',
+            'error_log_ids': error_log_ids,
         }
 
     return email_error
@@ -218,11 +262,26 @@ def purchase_approved_mail(product, request, associado, result) -> bool:
         email.attach_alternative(html_message, 'text/html')
         email.send(fail_silently=False)
 		
-    except Exception as e:
+    except (
+        DatabaseError,
+        IndexError,
+        KeyError,
+        OSError,
+        ValueError,
+        UnicodeError,
+        smtplib.SMTPException,
+    ) as error:
+        error_log_ids = log_exception_and_save(
+            request,
+            error,
+            logger,
+            f'Falha ao enviar email sobre resultado da compra do produto {product.id}.',
+        )
         email_error = {
             'type': MESSAGE_TYPE_ERROR,
-            'text': f'Não foi possível enviar o email. Erro: {str(e)}',
+            'text': _email_error_message(error_log_ids),
             'title': 'Erro ao enviar email',
+            'error_log_ids': error_log_ids,
         }
 
     return email_error

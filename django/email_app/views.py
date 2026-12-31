@@ -1,9 +1,10 @@
 import json
+import logging
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 
@@ -11,11 +12,14 @@ from config.menus import MENU_VOLTAR
 from home.models import tbLog, tbSessao
 from email_app.models import tbEmail
 from users.models import tbAssociados
-from utils import save_log
+from utils import log_exception_and_save, save_log
 from config.constants import ATIVO
 from email.utils import formataddr, parseaddr
 from django.conf import settings
 from email_app.manage_email import send_paraninfo_email
+
+
+logger = logging.getLogger(__name__)
 
 
 def _email_permission(request):
@@ -48,22 +52,37 @@ def email(request):
             messages.error(request, 'Informe título, conteúdo e ao menos um associado.')
             
         else:
-            with transaction.atomic():
-                log_id = save_log(request, 'Envio de email', 21)
-                tbEmail.objects.create(
-                    titulo=titulo,
-                    conteudo=conteudo,
-                    distribuicao=json.dumps(ids),
-                    log_id=log_id,
+            try:
+                with transaction.atomic():
+                    log_id = save_log(request, 'Envio de email', 21)
+                    tbEmail.objects.create(
+                        titulo=titulo,
+                        conteudo=conteudo,
+                        distribuicao=json.dumps(ids),
+                        log_id=log_id,
+                    )
+            except DatabaseError as error:
+                error_log_ids = log_exception_and_save(
+                    request,
+                    error,
+                    logger,
+                    'Falha ao registrar o envio de email.',
                 )
-
+                reference = (
+                    f' Informe ao administrador o ID do log: '
+                    f'{", ".join(map(str, error_log_ids))}.'
+                    if error_log_ids
+                    else ' Procure o administrador para verificar o erro.'
+                )
+                messages.error(request, f'Não foi possível registrar o envio.{reference}')
+            else:
                 email_result = send_paraninfo_email(
                     request=request,
-                    subject=titulo, 
-                    message_text=conteudo, 
-                    recipient_list=[record.email for record in recipients], 
-                    )
-                
+                    subject=titulo,
+                    message_text=conteudo,
+                    recipient_list=[record.email for record in recipients],
+                )
+
                 if email_result:
                     messages.error(request, email_result["text"])
                 else:

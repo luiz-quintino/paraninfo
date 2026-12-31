@@ -1,10 +1,47 @@
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.test import SimpleTestCase
 from django.urls import reverse
 
-from .views import _payment_history_summary
+from utils import save_erro_log
+from .services.balance_calc import _cleanup_report_files, _payment_history_summary
+
+
+class BalanceClosingErrorHandlingTests(SimpleTestCase):
+	def test_error_log_returns_created_log_ids(self):
+		try:
+			raise OSError('disk unavailable')
+		except OSError as exception:
+			failure = exception
+
+		with patch('utils.save_log', return_value=42) as save_log:
+			log_ids = save_erro_log(
+				SimpleNamespace(),
+				{'pdf_out.write': failure},
+			)
+
+		self.assertEqual(log_ids, [42])
+		save_log.assert_called_once()
+
+	def test_failed_close_removes_only_its_temporary_report_files(self):
+		with TemporaryDirectory() as directory:
+			working_path = Path(directory) / '.closing-abc.pdf'
+			intermediate_path = Path(directory) / '.closing-abc.signed_0.pdf'
+			unrelated_path = Path(directory) / 'existing-report.pdf'
+			for path in (working_path, intermediate_path, unrelated_path):
+				path.write_bytes(b'pdf')
+
+			errors = _cleanup_report_files(working_path)
+
+			self.assertEqual(errors, {})
+			self.assertFalse(working_path.exists())
+			self.assertFalse(intermediate_path.exists())
+			self.assertTrue(unrelated_path.exists())
 
 
 class PaymentHistorySummaryTests(SimpleTestCase):

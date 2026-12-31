@@ -7,7 +7,9 @@ from pathlib import Path
 import os
 import re
 import uuid
+import logging
 
+logger = logging.getLogger(__name__)
 
 CRL_DISTRIBUTION_POINTS = 'paraninfo.com.br/certificates'
 CERTIFICATE_POLICIES = 'paraninfo.com.br/certificates'
@@ -47,8 +49,7 @@ def create_root_certificate():
     result = new_cert.build_certificate()
     if result == 'success':
         file_name = f'cert/{uuid.uuid4()}'
-        fio.save_file(file_name + '.pem', new_cert.pem)
-        save_keys(file_name, new_cert)
+        _save_certificate_pair(file_name, new_cert)
 
         return file_name, str(password), '', new_cert.validity['duration']
 
@@ -56,12 +57,40 @@ def create_root_certificate():
 
 
 def save_keys(file_name, new_cert) -> bool:
-    try:
-        new_cert.keys_algorithm['keys'].psw = new_cert.key_password
-        fio.save_file(file_name + '.key', new_cert.keys_algorithm['keys'].get_private_pem())
-    except Exception as e:
-        return False
+    new_cert.keys_algorithm['keys'].psw = new_cert.key_password
+    _save_file_or_raise(
+        file_name + '.key',
+        new_cert.keys_algorithm['keys'].get_private_pem(),
+    )
     return True
+
+
+def _save_file_or_raise(file_name, data):
+    if not fio.save_file(file_name, data):
+        raise OSError(
+            f'Não foi possível gravar {file_name}: '
+            f'{fio.error_trap.get_last_error()}'
+        )
+
+
+def _save_certificate_pair(file_name, new_cert):
+    try:
+        _save_file_or_raise(file_name + '.pem', new_cert.pem)
+        save_keys(file_name, new_cert)
+    except Exception:
+        for suffix in ('.pem', '.key'):
+            try:
+                os.remove(file_name + suffix)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                logger.exception(
+                    'Não foi possível remover arquivo incompleto de certificado: %s%s',
+                    file_name,
+                    suffix,
+                )
+        raise
+
 
 def create_intermediate_certificate(sig_password: str, file_name: str):
     # sig_password_=SHA256.new(str(sig_password).encode()).digest()
@@ -98,16 +127,7 @@ def create_intermediate_certificate(sig_password: str, file_name: str):
     
     if result == 'success':
         file_name = f'cert/{uuid.uuid4()}'
-        # fio.save_file(file_name + '.txt', str(password).encode())
-        save_keys(file_name, new_cert)
-
-        # cert = cp.CertificateParser(new_cert.pem)
-        # cert_root = cp.CertificateParser(fio.open_file('cert/root.pem'))
-        # pk7 = pkcs7.serialize_certificates([cert.cert_data, cert_root.cert_data], serialization.Encoding.PEM)
-        # file_name = 'cert/root.p7b'
-        # file_name = 'cert/user.pem'
-
-        fio.save_file(file_name + '.pem', new_cert.pem)
+        _save_certificate_pair(file_name, new_cert)
         return file_name, str(password), '', new_cert.validity['duration']
 
     return '', '', str(result), '' 
@@ -235,8 +255,7 @@ def create_user_certificate(data_dict: dict, sig_password: bytes, file_name: str
     result = new_cert.build_certificate()
     if result == 'success':
         file_name = f'cert/{uuid.uuid4()}'
-        fio.save_file(file_name + '.pem', new_cert.pem)
-        save_keys(file_name, new_cert)
+        _save_certificate_pair(file_name, new_cert)
         return file_name, password, '', new_cert.validity['duration']
 
     return '','',str(result), ''

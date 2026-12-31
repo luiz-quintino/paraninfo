@@ -28,6 +28,7 @@ from .services import (
     results_are_available,
     voting_is_open,
 )
+from utils import log_exception_and_save
 
 
 logger = logging.getLogger(__name__)
@@ -191,9 +192,19 @@ def enquete_edit(request, enquete_id=None):
                 tbOpcoes(enquete=enquete, opcao=option, votos=0)
                 for option in cleaned['opcoes_texto']
             ])
-    except DatabaseError:
-        logger.exception('Falha ao salvar enquete.')
-        messages.error(request, 'Não foi possível salvar a enquete.')
+    except DatabaseError as error:
+        error_log_ids = log_exception_and_save(
+            request,
+            error,
+            logger,
+            'Falha ao salvar enquete.',
+        )
+        reference = (
+            f' Informe ao administrador o ID do log: {", ".join(map(str, error_log_ids))}.'
+            if error_log_ids
+            else ' Procure o administrador para verificar o erro.'
+        )
+        messages.error(request, f'Não foi possível salvar a enquete.{reference}')
         return _render_editor(request, form, enquete)
 
     messages.success(request, 'Enquete salva com sucesso.')
@@ -345,9 +356,19 @@ def enquete_vote(request, enquete_id):
                 if threshold is not None and total_voters >= threshold:
                     locked_poll.encerrada_por_maioria = True
                     locked_poll.save(update_fields=['encerrada_por_maioria'])
-    except DatabaseError:
-        logger.exception('Falha ao registrar voto na enquete %s.', enquete.id)
-        messages.error(request, 'Não foi possível registrar seu voto.')
+    except DatabaseError as error:
+        error_log_ids = log_exception_and_save(
+            request,
+            error,
+            logger,
+            f'Falha ao registrar voto na enquete {enquete.id}.',
+        )
+        reference = (
+            f' Informe ao administrador o ID do log: {", ".join(map(str, error_log_ids))}.'
+            if error_log_ids
+            else ' Procure o administrador para verificar o erro.'
+        )
+        messages.error(request, f'Não foi possível registrar seu voto.{reference}')
         return redirect(_safe_next_url(request))
 
     if already_voted:

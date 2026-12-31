@@ -19,7 +19,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
 from config.menus import MENU_VOLTAR
-from utils import user_display_name, user_role
+from utils import log_exception_and_save, user_display_name, user_role
 from .forms import CarrocelForm
 from .models import tbCarrocel, tbCarrocelLike, tbComentario, tbImg
 from .rich_text import sanitize_rich_text
@@ -384,25 +384,60 @@ def carousel_edit(request, carrocel_id=None):
                     id__in=[image.id for image in removed_images],
                     carrocel=carousel,
                 ).delete()
-    except (DatabaseError, OSError):
+    except (DatabaseError, OSError) as error:
+        error_log_ids = []
         for stored_path in saved_paths:
             try:
                 default_storage.delete(stored_path)
-            except OSError:
-                logger.exception('Não foi possível remover upload incompleto: %s', stored_path)
-        logger.exception('Falha ao salvar carrocel.')
-        messages.error(request, 'Não foi possível salvar o carrocel e suas imagens.')
+            except OSError as cleanup_error:
+                error_log_ids.extend(log_exception_and_save(
+                    request,
+                    cleanup_error,
+                    logger,
+                    f'Não foi possível remover upload incompleto: {stored_path}',
+                ))
+        error_log_ids.extend(log_exception_and_save(
+            request,
+            error,
+            logger,
+            'Falha ao salvar carrocel.',
+        ))
+        reference = (
+            f' Informe ao administrador o ID do log: {", ".join(map(str, error_log_ids))}.'
+            if error_log_ids
+            else ' Procure o administrador para verificar o erro.'
+        )
+        messages.error(
+            request,
+            f'Não foi possível salvar o carrocel e suas imagens.{reference}',
+        )
         return _render_editor(request, form, carousel, current_images)
 
     cleanup_failed = False
+    cleanup_error_log_ids = []
     for image in removed_images:
         try:
             default_storage.delete(image.arquivo)
-        except OSError:
+        except OSError as error:
             cleanup_failed = True
-            logger.exception('Não foi possível remover a imagem %s.', image.arquivo)
+            cleanup_error_log_ids.extend(log_exception_and_save(
+                request,
+                error,
+                logger,
+                f'Não foi possível remover a imagem {image.arquivo}.',
+            ))
     if cleanup_failed:
-        messages.warning(request, 'O carrocel foi salvo, mas uma imagem removida não pôde ser apagada do disco.')
+        reference = (
+            f' Informe ao administrador o ID do log: '
+            f'{", ".join(map(str, cleanup_error_log_ids))}.'
+            if cleanup_error_log_ids
+            else ' Procure o administrador para verificar o erro.'
+        )
+        messages.warning(
+            request,
+            f'O carrocel foi salvo, mas uma imagem removida não pôde ser apagada do disco.'
+            f'{reference}',
+        )
 
     messages.success(request, 'Carrocel salvo com sucesso.')
     return redirect('carrocel:list')

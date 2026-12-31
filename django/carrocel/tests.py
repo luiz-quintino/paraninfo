@@ -85,6 +85,22 @@ class CarrocelRichTextTests(SimpleTestCase):
         self.assertNotIn('<img', sanitized)
         self.assertNotIn('onerror', sanitized)
 
+    def test_sanitizer_preserves_rich_text_line_breaks(self):
+        sanitized = sanitize_rich_text(
+            '<div>Primeira linha</div><div>Segunda linha<br>continuação</div>'
+        )
+
+        self.assertEqual(
+            sanitized,
+            '<div>Primeira linha</div><div>Segunda linha<br>continuação</div>',
+        )
+
+    def test_sanitizer_preserves_plain_text_newlines(self):
+        self.assertEqual(
+            sanitize_rich_text('Primeira linha\nSegunda linha'),
+            'Primeira linha\nSegunda linha',
+        )
+
     def test_editor_form_validates_period_and_sanitizes_text(self):
         form = CarrocelForm({
             'titulo': ' Aviso ',

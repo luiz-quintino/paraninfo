@@ -9,8 +9,10 @@ from home.models import tbLog
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from django.db.models import Sum
+from django.db import transaction
 import copy
-import traceback
+import logging
+import uuid
 from datetime import datetime, date
 from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
@@ -28,6 +30,34 @@ from utils import get_user_from_log_id, save_erro_log, save_log
 from config.constants import MONTHS, FIELDS_USED_FOR_COTA, SEND_ALL_EMAILS
 from config.constants import ATIVO
 from certificate.cert_lib.sign_document import signing_by_cert_id
+
+logger = logging.getLogger(__name__)
+
+
+def _save_error_logs(request, errors):
+    if not errors:
+        return []
+    try:
+        return save_erro_log(request, errors)
+    except Exception:
+        logger.exception('Não foi possível registrar os erros do fechamento no banco.')
+        return []
+
+
+def _cleanup_report_files(working_path, final_path=None, remove_final=False):
+    paths = [working_path, *working_path.parent.glob(f'{working_path.stem}.signed_*.pdf')]
+    if remove_final and final_path:
+        paths.append(final_path)
+
+    cleanup_errors = {}
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            logger.exception('Não foi possível remover o arquivo temporário %s.', path)
+            cleanup_errors[f'cleanup_report:{path.name}'] = error
+    return cleanup_errors
+
 
 def month_enclosed(request, comissao: dict, extratos, progress_callback=None):
     """
@@ -142,6 +172,9 @@ def month_enclosed(request, comissao: dict, extratos, progress_callback=None):
         ).order_by('-sequencia').first()
     report_hash = report_hash.hash if report_hash else ''
 
+    report_folder = settings.BASE_DIR / folder_name
+    working_path = report_folder / f'.closing-{uuid.uuid4().hex}.pdf'
+
     # Cria configurações para o relatório
     config = {
         'title': title,
@@ -157,7 +190,8 @@ def month_enclosed(request, comissao: dict, extratos, progress_callback=None):
             {'title': 'Comissão de Formatura', 'name': 'Fiscal', 'document': ''},
             {'title': 'Comissão de Formatura', 'name': 'Presidente', 'document': ''}
         ],
-        'folder_name': settings.BASE_DIR / folder_name,
+        'folder_name': report_folder,
+        'working_path': working_path,
         'model_name': model_name
     }
 
@@ -166,102 +200,125 @@ def month_enclosed(request, comissao: dict, extratos, progress_callback=None):
     # Cria o relatório em PDF usando o modelo e os dados coletados
     # *******************************************************************************************************************************
     error = {}
-    report_name = ''
+    error_log_ids = []
+    report_name = working_path
+    notifications = []
     try:
         report_progress('Gerando relatório PDF do fechamento...')
         file_name, totals = create_account_report(request, data_list, config)
-        report_name = settings.BASE_DIR / folder_name / file_name
         report_progress('Relatório PDF gerado. Preparando assinaturas digitais...')
-    except Exception as e:
-        error['report'] = e
-        report_progress(f'Erro ao gerar relatório PDF: {type(e).__name__}: {e}')
+    except Exception as exception:
+        logger.exception('Falha ao gerar o relatório do fechamento.')
+        error['report'] = exception
+        error.update(_cleanup_report_files(working_path))
+        report_progress(f'Erro ao gerar relatório PDF: {type(exception).__name__}: {exception}')
 
-    # try:
-    if not error:   # Identifica os ids das pessoas que oficializaram cada fase
-        report_progress('Localizando responsáveis pelas assinaturas do relatório...')
-        user_id_assinaturas = [
-            get_user_from_log_id(extratos[0].log_registro_id),
-            get_user_from_log_id(extratos[0].log_fechamento_id),
-            request.user_id
-        ]
+    if not error:
+        final_path = report_folder / file_name
+        report_published = False
+        try:
+            with transaction.atomic():
+                report_progress('Localizando responsáveis pelas assinaturas do relatório...')
+                user_id_assinaturas = [
+                    get_user_from_log_id(extratos[0].log_registro_id),
+                    get_user_from_log_id(extratos[0].log_fechamento_id),
+                    request.user_id,
+                ]
 
-        # Assina relatório
-        for position_id, user_id_assinatura in enumerate(user_id_assinaturas):
+                for position_id, user_id_assinatura in enumerate(user_id_assinaturas):
+                    report_progress(
+                        f'Assinando relatório digitalmente ({position_id + 1}/'
+                        f'{len(user_id_assinaturas)})...'
+                    )
+                    cert_id = tbAssociados.objects.filter(
+                        id=user_id_assinatura
+                    ).first().certificado
+                    report_name, cert_id_new = signing_by_cert_id(
+                        file_pdf=report_name,
+                        cert_id=cert_id,
+                        index_position=position_id,
+                        user_id=user_id_assinatura,
+                        comissao=comissao['title'],
+                    )
+                    if cert_id != cert_id_new:
+                        tbAssociados.objects.filter(id=user_id_assinatura).update(
+                            certificado=cert_id_new
+                        )
+
+                report_hash = search_hash(report_name)
+                report_progress('Atualizando transações e recalculando valores das cotas...')
+                update_transactions(transaction_list, transaction_report, totals, main_data)
+                update_cota_in_product(main_data)
+
+                report_progress('Marcando movimentações do período como fechadas...')
+                tbExtrato.objects.filter(
+                    comissao_id=comissao_id,
+                    data__year=year,
+                    data__month=month,
+                    status=2,
+                ).update(status=3)
+
+                mes = month + 1 if month < 12 else 1
+                ano = year + 1 if month == 12 else year
+                sequence += 1
+                report_progress('Atualizando mês e sequência da comissão...')
+                tbComissao.objects.filter(id=comissao_id).update(
+                    ano=ano,
+                    mes=mes,
+                    sequence=sequence,
+                )
+
+                report_progress('Registrando relatório do fechamento no banco de dados...')
+                tbRelatorio.objects.create(
+                    comissao_id=comissao_id,
+                    sequencia=sequence,
+                    arquivo=file_name,
+                    pasta=folder_name,
+                    hash=report_hash,
+                    data=date.today(),
+                )
+
+                report_progress('Atualizando pagamentos dos associados...')
+                notifications = update_associado(
+                    comissao_id,
+                    main_data,
+                    progress_callback=report_progress,
+                )
+
+                if final_path.exists():
+                    raise FileExistsError(f'Já existe um relatório neste caminho: {final_path}')
+                os.replace(report_name, final_path)
+                report_published = True
+        except Exception as exception:
+            logger.exception('Falha durante as atualizações do fechamento mensal.')
+            error['closing_updates'] = exception
+            error.update(_cleanup_report_files(
+                working_path,
+                final_path=final_path,
+                remove_final=report_published,
+            ))
             report_progress(
-                f'Assinando relatório digitalmente ({position_id + 1}/'
-                f'{len(user_id_assinaturas)})...'
+                f'Erro no fechamento: {type(exception).__name__}: {exception}'
             )
-            cert_id = tbAssociados.objects.filter(id=user_id_assinatura).first().certificado
-            report_name, cert_id_new = signing_by_cert_id(file_pdf=report_name, cert_id=cert_id, index_position=position_id, user_id=user_id_assinatura, comissao=comissao['title'])
-            if cert_id != cert_id_new:
-                tbAssociados.objects.filter(id=user_id_assinatura).update(certificado=cert_id_new)
-
-        report_hash = search_hash(report_name)
-
-    # *******************************************************************************************************************************
-    #  Atualiza tbTransacao com os valores totais de cada tipo de transação 
-    # *******************************************************************************************************************************
-    if not error:
-        try:
-            report_progress('Atualizando transações e recalculando valores das cotas...')
-            # Atualiza transações com os valores correntes
-            update_transactions(transaction_list, transaction_report, totals, main_data)
-
-            # Atualiza Produtos com o novo valor se o o produto tiver a configuação de atualização automática de cota
-            update_cota_in_product(main_data)
-        except Exception as e:
-            error['update_transaction'] = e
-            report_progress(f'Erro ao atualizar transações e cotas: {type(e).__name__}: {e}')
 
     if not error:
-        report_progress('Marcando movimentações do período como fechadas...')
-        # Atualiza extrato status = 3
-        extratos=tbExtrato.objects.filter(
-        comissao_id=comissao_id,
-        data__year=year,
-        data__month=month,
-        status=2, # Extratos prontos para fechamento
-        # id=1600,
-        ).update(status=3)
-
-
-        # *******************************************************************************************************************************
-        #  Atualiza fechamento em tbComissao
-        # *******************************************************************************************************************************
-        mes = month + 1 if month < 12 else 1
-        ano = year +1 if month == 12 else year
-        sequence += 1
-        report_progress('Atualizando mês e sequência da comissão...')
-        tbComissao.objects.filter(id=comissao_id).update(ano=ano, mes=mes, sequence=sequence)
-
-        report_progress('Registrando relatório do fechamento no banco de dados...')
-        tbRelatorio.objects.create(
-            comissao_id=comissao_id,
-            sequencia=sequence,
-            arquivo=file_name,
-            pasta=folder_name,
-            hash=report_hash,
-            data=date.today()
-        )
-
-        
-        # *******************************************************************************************************************************
-        #  Atualiza a situação dos pagamentos dos associados e envia email com o resumo
-        # *******************************************************************************************************************************
-        try:
-            report_progress('Atualizando pagamentos e notificações dos associados...')
-            update_associado(comissao_id, main_data, progress_callback=report_progress)
-        except Exception as e:
-            error['update_associado'] = e
-            report_progress(f'Erro ao atualizar associados: {type(e).__name__}: {e}')
+        for associado, summary in notifications:
+            try:
+                send_email_to_associado(associado, summary, main_data)
+            except Exception as exception:
+                logger.exception(
+                    'Falha ao enviar resumo de pagamento ao associado %s.',
+                    associado.id,
+                )
+                error[f'email_associado_{associado.id}'] = exception
 
     if error:
-        report_progress('Fechamento finalizado com erro(s); gravando detalhes no log...')
-        save_erro_log(request, error)
+        report_progress('Fechamento com erro(s); registrando detalhes...')
+        error_log_ids = _save_error_logs(request, error)
     else:
         report_progress('Etapas do fechamento concluídas; validando resultado...')
 
-    return error
+    return error, error_log_ids
 
 
 def update_associado(comissao_id, main_data, progress_callback=None):
@@ -277,6 +334,10 @@ def update_associado(comissao_id, main_data, progress_callback=None):
     if today.month != main_data['month'] or today.year != main_data['year']:
         today = datetime.strptime(f'1/{main_data["month"]}/{main_data["year"]}', "%d/%m/%Y").date()
 
+    skip_notification = tbComissao.objects.filter(
+        id=comissao_id
+    ).values_list('skip_email_notification', flat=True).first()
+    notifications = []
     for index, associado in enumerate(associados, start=1):
         if progress_callback and (index == 1 or index % 25 == 0 or index == total_associados):
             progress_callback(
@@ -287,27 +348,26 @@ def update_associado(comissao_id, main_data, progress_callback=None):
 
         # cria uma pacela de multa se existir pagamento em aberto
         if summary['fine'] > 0 :
-            # print(associado.nome_responsavel, summary['balance'], summary['fine'], summary['interest'], summary['plan'])
-            parcelamento = tbParcelamento.objects.create(
-                            plano_pagamento = summary['plan'],
-                            parcela_numero = 0,
-                            valor = summary['fine'],
-                            dt_vencimento = today,
-                            origem = 3  # parcela atuomática
-                        ).save()
+            tbParcelamento.objects.create(
+                plano_pagamento=summary['plan'],
+                parcela_numero=0,
+                valor=summary['fine'],
+                dt_vencimento=today,
+                origem=3,
+            )
             
         # cria uma pacela de juros se existir pagamento em aberto
         if summary['interest'] > 0:
-            parcelamento = tbParcelamento.objects.create(
-                            plano_pagamento = summary['plan'],
-                            parcela_numero = 0,
-                            valor = summary['interest'],
-                            dt_vencimento = today,
-                            origem = 4  # parcela atuomática
-                        ).save()
-        skip_notification = tbComissao.objects.filter(id=comissao_id).first().skip_email_notification
+            tbParcelamento.objects.create(
+                plano_pagamento=summary['plan'],
+                parcela_numero=0,
+                valor=summary['interest'],
+                dt_vencimento=today,
+                origem=4,
+            )
         if skip_notification != 1:
-            send_email_to_associado(associado, summary, main_data)
+            notifications.append((associado, summary))
+    return notifications
 
 
 def send_email_to_associado(associado, summary, main_data):
@@ -323,10 +383,8 @@ def send_email_to_associado(associado, summary, main_data):
         })
         email = EmailMessage(subject, message, to=[associado.email])
         email.content_subtype = "html"
-        try:
-            email.send()
-        except:
-            print("erro email", associado.email)
+        if not email.send():
+            raise RuntimeError(f'O servidor não enviou o email para {associado.email}.')
 
 
 def update_cota_in_product(main_data):
@@ -383,7 +441,6 @@ def update_transactions(transaction_list, transaction_report, totals, main_data)
 
 def create_account_report(request, data_list: list, config: dict) -> dict:
     """ Cria o relatório em PDF usando o modelo e os dados coletados """
-    error = {}
     pdf_in = PdfFileReader(config.get('model_name'))
     pdf_out = PdfFileWriter()
 
@@ -515,14 +572,8 @@ def create_account_report(request, data_list: list, config: dict) -> dict:
     # Cria o caminho, se não existe
     os.makedirs(config.get('folder_name'), exist_ok=True)
 
-    try:
-        with open(os.path.join(config.get('folder_name'), file_name), 'wb') as of:
-            pdf_out.write(of)
-    except Exception as e:
-            error['pdf_out.write'] = e
-
-    if error:
-        save_erro_log(request, error)
+    with Path(config['working_path']).open('wb') as output:
+        pdf_out.write(output)
 
     return file_name, totals
 

@@ -3,7 +3,7 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 
-ALLOWED_TAGS = {'b', 'strong', 'i', 'em', 'u', 'a'}
+ALLOWED_TAGS = {'b', 'strong', 'i', 'em', 'u', 'a', 'p', 'div', 'br'}
 
 
 def _safe_href(value):
@@ -23,6 +23,9 @@ class _RichTextSanitizer(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag not in ALLOWED_TAGS:
             return
+        if tag == 'br':
+            self.output.append('<br>')
+            return
         if tag == 'a':
             href = _safe_href(dict(attrs).get('href'))
             if href is None:
@@ -37,7 +40,7 @@ class _RichTextSanitizer(HTMLParser):
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
-        if tag in ALLOWED_TAGS:
+        if tag in ALLOWED_TAGS and tag != 'br':
             self.handle_endtag(tag)
 
     def handle_endtag(self, tag):

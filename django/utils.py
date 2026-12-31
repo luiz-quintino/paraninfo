@@ -60,6 +60,7 @@ def save_erro_log(request, error: dict):
     """
         Salva erro em tempo de execução RUN TIME ERROR
     """
+    log_ids = []
     if error:
         for k, v in error.items():
             frames = traceback.extract_tb(v.__traceback__)
@@ -69,7 +70,17 @@ def save_erro_log(request, error: dict):
                 error_description = f"{k}::{v} in {file_error}.{erro.name}: {erro.lineno} {erro.line}"
 
                 error_description = error_description[:255]
-                save_log(request, error_description, 21)    # Erro de execução 
+                log_ids.append(save_log(request, error_description, 21))
+    return log_ids
+
+
+def log_exception_and_save(request, error, logger, context):
+    logger.exception(context)
+    try:
+        return save_erro_log(request, {context: error})
+    except Exception:
+        logger.exception('Não foi possível persistir o log da exceção.')
+        return []
 
 
 def get_user_from_log_id(log_id) -> int:

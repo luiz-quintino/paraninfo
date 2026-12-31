@@ -1,4 +1,5 @@
 from datetime import date, datetime
+import logging
 from django.conf import settings
 from pathlib import Path, PurePosixPath
 from django.core.paginator import Paginator
@@ -36,6 +37,7 @@ from utils import (
     can_export_excel,
     convert_date,
     excel_response,
+    log_exception_and_save,
     save_log,
     is_admin,
     is_app_admin,
@@ -43,7 +45,7 @@ from utils import (
 )
 from django.core.files.storage import FileSystemStorage
 from django.core.files.storage import default_storage
-from django.db import DatabaseError, IntegrityError, transaction as db_transaction
+from django.db import DatabaseError, transaction as db_transaction
 from django.db.models import Count, Exists, OuterRef, Q
 from django.db.models.functions import Collate
 from config.menus import menu_url,  MENU_USERS_INCLUIR_USUARIO, \
@@ -67,6 +69,9 @@ from config.constants import ATIVO
 from upload_limits import document_size_error, image_size_error
 from email_app.manage_email import send_paraninfo_email, EMAIL_FICHA_DE_INSCRICAO_ATUALIZACAO, EMAIL_FICHA_DE_INSCRICAO_ENVIO, EMAIL_FICHA_DE_INSCRICAO_APROVADA
 from balance.services.balance_calc import user_balance
+
+
+logger = logging.getLogger(__name__)
 
 def _digits_only(value: str) -> str:
     return ''.join(character for character in value if character.isdigit())
@@ -379,20 +384,83 @@ def invitation_view(request, uuid):
     record.cidade = form_data['cidade'].title()
     record.cep = cep
     record.situacao_id = 1
-    if file_rg:
-        file_extension = Path(file_rg.name).suffix.lower()
-        record.foto_identidade = fs.save(
-            f'{record.comissao}/documentos/{record_uuid}_rg{file_extension}',
-            file_rg,
+    old_identity_file = record.foto_identidade if editing else None
+    old_address_file = record.foto_endereco if editing else None
+    saved_files = []
+    try:
+        if file_rg:
+            file_extension = Path(file_rg.name).suffix.lower()
+            record.foto_identidade = fs.save(
+                f'{record.comissao}/documentos/{record_uuid}_rg{file_extension}',
+                file_rg,
+            )
+            saved_files.append(record.foto_identidade)
+        if file_endereco:
+            file_extension = Path(file_endereco.name).suffix.lower()
+            record.foto_endereco = fs.save(
+                f'{record.comissao}/documentos/{record_uuid}_endereco{file_extension}',
+                file_endereco,
+            )
+            saved_files.append(record.foto_endereco)
+        with db_transaction.atomic():
+            record.log_id = save_log(request, 'Ficha de Cadastro', 13)
+            record.save()
+    except (DatabaseError, OSError) as error:
+        cleanup_error_log_ids = []
+        for stored_path in saved_files:
+            try:
+                fs.delete(stored_path)
+            except OSError as cleanup_error:
+                cleanup_error_log_ids.extend(log_exception_and_save(
+                    request,
+                    cleanup_error,
+                    logger,
+                    f'Não foi possível remover documento de ficha incompleto: {stored_path}.',
+                ))
+        error_log_ids = log_exception_and_save(
+            request,
+            error,
+            logger,
+            'Falha ao salvar ficha de inscrição.',
         )
-    if file_endereco:
-        file_extension = Path(file_endereco.name).suffix.lower()
-        record.foto_endereco = fs.save(
-            f'{record.comissao}/documentos/{record_uuid}_endereco{file_extension}',
-            file_endereco,
+        error_log_ids.extend(cleanup_error_log_ids)
+        record.foto_identidade = old_identity_file
+        record.foto_endereco = old_address_file
+        reference = (
+            f'Procure o administrador e informe o ID do log: '
+            f'{", ".join(map(str, error_log_ids))}.'
+            if error_log_ids
+            else 'Procure o administrador para verificar o erro.'
         )
-    record.log_id = save_log(request, 'Ficha de Cadastro', 13)
-    record.save()
+        return _render_invitation(
+            request,
+            route_uuid=uuid,
+            invitation_uuid=invitation_uuid,
+            record=record if editing else None,
+            form_uuid=record_uuid,
+            form_data=form_data,
+            message={
+                'type': 'error',
+                'title': 'Erro ao salvar ficha',
+                'text': f'Não foi possível salvar a ficha. {reference}',
+            },
+        )
+
+    cleanup_error_log_ids = []
+    for previous_path, current_path in (
+        (old_identity_file, record.foto_identidade),
+        (old_address_file, record.foto_endereco),
+    ):
+        if previous_path and previous_path != current_path:
+            try:
+                fs.delete(previous_path)
+            except OSError as error:
+                cleanup_error_log_ids.extend(log_exception_and_save(
+                    request,
+                    error,
+                    logger,
+                    f'Não foi possível remover documento antigo da ficha: {previous_path}.',
+                ))
 
     edit_url = request.build_absolute_uri(
         reverse('invitation', kwargs={'uuid': record.uuid})
@@ -423,9 +491,14 @@ def invitation_view(request, uuid):
 
     if email_error:
         success_message = (
-            'Não foi possível enviar o email de confirmação. '
-            'Verifique o endereço cadastrado ou contate a comissão.'
+            email_error['text']
         )
+    if cleanup_error_log_ids:
+        cleanup_reference = (
+            f'Procure o administrador e informe o ID do log: '
+            f'{", ".join(map(str, cleanup_error_log_ids))}.'
+        )
+        success_message = f'{success_message} {cleanup_reference}'
 
     return _render_invitation(
         request,
@@ -741,11 +814,12 @@ def add_user_document(request, uuid):
         return redirect('user_record', uuid=uuid)
 
     storage = FileSystemStorage()
-    saved_path = storage.save(
-        f'{associado.comissao}/documentos/{uuid_generate.uuid4().hex}{extension}',
-        uploaded_file,
-    )
+    saved_path = None
     try:
+        saved_path = storage.save(
+            f'{associado.comissao}/documentos/{uuid_generate.uuid4().hex}{extension}',
+            uploaded_file,
+        )
         tbDocumentos.objects.create(
             associado=associado,
             data=localdate(),
@@ -753,9 +827,31 @@ def add_user_document(request, uuid):
             arquivo=saved_path,
             ativo=True,
         )
-    except DatabaseError:
-        storage.delete(saved_path)
-        messages.error(request, 'Não foi possível registrar o documento.')
+    except (DatabaseError, OSError) as error:
+        error_log_ids = []
+        if saved_path:
+            try:
+                storage.delete(saved_path)
+            except OSError as cleanup_error:
+                error_log_ids.extend(log_exception_and_save(
+                    request,
+                    cleanup_error,
+                    logger,
+                    f'Não foi possível remover documento incompleto: {saved_path}.',
+                ))
+        error_log_ids.extend(log_exception_and_save(
+            request,
+            error,
+            logger,
+            f'Falha ao salvar documento do associado {associado.id}.',
+        ))
+        reference = (
+            f'Procure o administrador e informe o ID do log: '
+            f'{", ".join(map(str, error_log_ids))}.'
+            if error_log_ids
+            else 'Procure o administrador para verificar o erro.'
+        )
+        messages.error(request, f'Não foi possível registrar o documento. {reference}')
         return redirect('user_record', uuid=uuid)
 
     messages.success(request, 'Documento adicionado com sucesso.')
@@ -776,10 +872,31 @@ def invited_view(request):
         # Gera novo convite
         if request.POST.get('generate_invite', ''):
             new_uuid = str(uuid_generate.uuid4())
-            log_id = save_log(request, 'Geração de Convite', 12) # 12=Geração de convite
-            tbComissao.objects.filter(id=request.comissao).update(convite_uuid=new_uuid, convite_log_id=log_id)
-            message['text'] = 'Convite gerado com sucesso!'
-            message['type'] = MESSAGE_TYPE_SUCCESS
+            try:
+                with db_transaction.atomic():
+                    log_id = save_log(request, 'Geração de Convite', 12)
+                    tbComissao.objects.filter(id=request.comissao).update(
+                        convite_uuid=new_uuid,
+                        convite_log_id=log_id,
+                    )
+            except DatabaseError as error:
+                error_log_ids = log_exception_and_save(
+                    request,
+                    error,
+                    logger,
+                    'Falha ao gerar convite para associados.',
+                )
+                reference = (
+                    f'Procure o administrador e informe o ID do log: '
+                    f'{", ".join(map(str, error_log_ids))}.'
+                    if error_log_ids
+                    else 'Procure o administrador para verificar o erro.'
+                )
+                message['text'] = f'Não foi possível gerar o convite. {reference}'
+                message['type'] = MESSAGE_TYPE_ERROR
+            else:
+                message['text'] = 'Convite gerado com sucesso!'
+                message['type'] = MESSAGE_TYPE_SUCCESS
         
         elif request.POST.get('refused', ''):
             # Convidado foi recusado
@@ -797,10 +914,35 @@ def invited_view(request):
                 situacao_id=1,
             ).first()
             if convidado_field:
-                convidado_field.situacao_id = 3  # rejeitado/cancelado
-                convidado_field.save(update_fields=['situacao'])
-                message['text'] = f'Convidado {convidado_field.nome_responsavel} recusado com sucesso!'
-                message['type'] = MESSAGE_TYPE_SUCCESS
+                try:
+                    with db_transaction.atomic():
+                        convidado_field = tbConvidado.objects.select_for_update().get(
+                            id=convidado_field.id,
+                            situacao_id=1,
+                        )
+                        convidado_field.situacao_id = 3
+                        convidado_field.save(update_fields=['situacao'])
+                except tbConvidado.DoesNotExist:
+                    message['text'] = 'Este convidado já foi processado.'
+                    message['type'] = MESSAGE_TYPE_WARNING
+                except DatabaseError as error:
+                    error_log_ids = log_exception_and_save(
+                        request,
+                        error,
+                        logger,
+                        f'Falha ao recusar convidado {convidado_uuid}.',
+                    )
+                    reference = (
+                        f'Procure o administrador e informe o ID do log: '
+                        f'{", ".join(map(str, error_log_ids))}.'
+                        if error_log_ids
+                        else 'Procure o administrador para verificar o erro.'
+                    )
+                    message['text'] = f'Não foi possível recusar o convidado. {reference}'
+                    message['type'] = MESSAGE_TYPE_ERROR
+                else:
+                    message['text'] = f'Convidado {convidado_field.nome_responsavel} recusado com sucesso!'
+                    message['type'] = MESSAGE_TYPE_SUCCESS
             else:
                 message['text'] = f'Convidado não encontrado, uuid:"{convidado_uuid}"'
                 message['type'] = MESSAGE_TYPE_ERROR
@@ -1218,6 +1360,21 @@ def user_record(request, uuid=None):
             except ValueError as error:
                 messages.error(request, str(error))
                 return redirect('user_record', uuid=uuid)
+            except DatabaseError as error:
+                error_log_ids = log_exception_and_save(
+                    request,
+                    error,
+                    logger,
+                    f'Falha ao atualizar documentos do associado {associado.id}.',
+                )
+                reference = (
+                    f'Procure o administrador e informe o ID do log: '
+                    f'{", ".join(map(str, error_log_ids))}.'
+                    if error_log_ids
+                    else 'Procure o administrador para verificar o erro.'
+                )
+                messages.error(request, f'Não foi possível atualizar os documentos. {reference}')
+                return redirect('user_record', uuid=uuid)
             messages.success(request, 'Documentos atualizados com sucesso.')
             return redirect('user_record', uuid=uuid)
 
@@ -1300,8 +1457,24 @@ def user_record(request, uuid=None):
                     _copy_guest_documents(guest_record, associado)
                     guest_record.situacao_id = 2
                     guest_record.save(update_fields=['situacao'])
-            except IntegrityError:
-                messages.error(request, 'Não foi possível aprovar o convidado. Nenhuma alteração foi concluída.')
+            except DatabaseError as error:
+                error_log_ids = log_exception_and_save(
+                    request,
+                    error,
+                    logger,
+                    f'Falha ao aprovar convidado {guest_record.uuid}.',
+                )
+                reference = (
+                    f'Procure o administrador e informe o ID do log: '
+                    f'{", ".join(map(str, error_log_ids))}.'
+                    if error_log_ids
+                    else 'Procure o administrador para verificar o erro.'
+                )
+                messages.error(
+                    request,
+                    f'Não foi possível aprovar o convidado. Nenhuma alteração foi concluída. '
+                    f'{reference}',
+                )
                 return redirect('user_record', uuid=uuid)
 
             # Extrai código de pagamento do associado aprovado
@@ -1319,6 +1492,8 @@ def user_record(request, uuid=None):
             email_error = send_paraninfo_email(request=request, subject=subject, message_text=success_message, recipient_list=associado.email)
 
             messages.success(request, 'Convidado aprovado com sucesso')
+            if email_error:
+                messages.warning(request, email_error['text'])
             return redirect('user_record', uuid=associado.uuid)
 
             #------------------------------------------------------------------------------------------------
@@ -1390,6 +1565,21 @@ def user_record(request, uuid=None):
         except ValueError as error:
             messages.error(request, str(error))
             return redirect('user_record', uuid=uuid) if uuid else redirect('user_record')
+        except DatabaseError as error:
+            error_log_ids = log_exception_and_save(
+                request,
+                error,
+                logger,
+                f'Falha ao salvar associado {associado.id}.',
+            )
+            reference = (
+                f'Procure o administrador e informe o ID do log: '
+                f'{", ".join(map(str, error_log_ids))}.'
+                if error_log_ids
+                else 'Procure o administrador para verificar o erro.'
+            )
+            messages.error(request, f'Não foi possível salvar o registro. {reference}')
+            return redirect('user_record', uuid=uuid) if uuid else redirect('user_record')
 
         message = {'type': MESSAGE_TYPE_SUCCESS, 
                     'text': 'Registro salvo com sucesso!',
@@ -1444,46 +1634,71 @@ def user_credential(request, uuid):
         password = request.POST.get('password')
         group_id = request.POST.get('group') or 'socio'
 
-        group_id = int(group_id) if group_id else 0
-
-        if group_id < logged_id:    # Não permite definição de usuário maior que seu nível de acesso
+        try:
+            group_id = int(group_id) if group_id else 0
+        except (TypeError, ValueError):
             message = {'type': MESSAGE_TYPE_ERROR, 
-                    'text': 'Você não tem permissão para essa alteração.',
+                    'text': 'Selecione um grupo de acesso válido.',
                     'title': 'Definição de Acesso',
                     }
-            user_group_id = user_auth.groups.first().id if user_auth and user_auth.groups.exists() else None
         else:
-        
-            # Criar ou atualizar o usuário
-            if not user_auth:
-                user_auth = User.objects.create(username=username)
+            if group_id < logged_id:
+                message = {'type': MESSAGE_TYPE_ERROR,
+                        'text': 'Você não tem permissão para essa alteração.',
+                        'title': 'Definição de Acesso',
+                        }
+                user_group_id = user_auth.groups.first().id if user_auth and user_auth.groups.exists() else None
+            else:
+                try:
+                    with db_transaction.atomic():
+                        group = Group.objects.get(id=group_id)
+                        if not user_auth:
+                            user_auth = User.objects.create(username=username)
 
-            user_auth.username = email
-            user_auth.email = email
-            user_auth.first_name = first_name
-            user_auth.last_name = last_name
-            if password:
-                user_auth.set_password(password)
-
-            user_auth.save()
-
-            log_id = save_log(request,
+                        user_auth.username = email
+                        user_auth.email = email
+                        user_auth.first_name = first_name
+                        user_auth.last_name = last_name
+                        if password:
+                            user_auth.set_password(password)
+                        user_auth.save()
+                        save_log(
+                            request,
                             description='tbUser',
-                            evento_log_id=3  # log: Definição de acesso modificada
+                            evento_log_id=3,
                         )
-
-            group = Group.objects.get(id=group_id)
-            user_auth.groups.clear()
-            user_auth.groups.add(group)
-
-            # Atualiza campos
-            groups = Group.objects.all()
-            user_group_id = user_auth.groups.first().id if user_auth and user_auth.groups.exists() else None
-
-            message = {'type': MESSAGE_TYPE_SUCCESS, 
-                    'text': 'Credenciais atualizadas com sucesso!',
-                    'title': 'Definição de Acesso',
+                        user_auth.groups.set([group])
+                except Group.DoesNotExist:
+                    message = {
+                        'type': MESSAGE_TYPE_ERROR,
+                        'text': 'O grupo de acesso selecionado não existe.',
+                        'title': 'Definição de Acesso',
                     }
+                except DatabaseError as error:
+                    error_log_ids = log_exception_and_save(
+                        request,
+                        error,
+                        logger,
+                        f'Falha ao atualizar credenciais do associado {uuid}.',
+                    )
+                    reference = (
+                        f'Procure o administrador e informe o ID do log: '
+                        f'{", ".join(map(str, error_log_ids))}.'
+                        if error_log_ids
+                        else 'Procure o administrador para verificar o erro.'
+                    )
+                    message = {
+                        'type': MESSAGE_TYPE_ERROR,
+                        'text': f'Não foi possível atualizar as credenciais. {reference}',
+                        'title': 'Definição de Acesso',
+                    }
+                else:
+                    groups = Group.objects.all()
+                    user_group_id = group.id
+                    message = {'type': MESSAGE_TYPE_SUCCESS,
+                            'text': 'Credenciais atualizadas com sucesso!',
+                            'title': 'Definição de Acesso',
+                            }
         
     context = {
         'user': user_auth,
