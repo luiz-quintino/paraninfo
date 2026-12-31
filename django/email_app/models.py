@@ -9,7 +9,7 @@ class tbEmail(models.Model):
         verbose_name='ID',
     )
     data = models.DateTimeField(auto_now_add=True)
-    titulo = models.CharField(max_length=45)
+    titulo = models.CharField(max_length=255)
     conteudo = models.TextField()
     distribuicao = models.CharField(max_length=255)
     log_id = models.IntegerField(null=True, blank=True)
