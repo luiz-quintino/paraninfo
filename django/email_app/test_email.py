@@ -7,7 +7,7 @@ from django.contrib.auth.models import Group, User
 from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
 
-from email_app.manage_email import purchase_mail
+from email_app.manage_email import purchase_approved_mail, purchase_mail
 from email_app.models import tbEmail
 from email_app.views import email_detail
 from users.models import tbAssociados
@@ -54,6 +54,49 @@ class PurchaseMailTests(SimpleTestCase):
         html_message = email_constructor.return_value.attach_alternative.call_args.args[0]
         self.assertIn('Descrição do produto', html_message)
         email_constructor.return_value.send.assert_called_once_with(fail_silently=False)
+
+    @patch('email_app.manage_email.tbMediaFiles.objects.filter')
+    @patch('email_app.manage_email.tbAssociados.objects.filter')
+    @patch('email_app.manage_email.EmailMultiAlternatives')
+    def test_approval_and_rejection_emails_include_purchase_quantity(
+        self,
+        email_constructor,
+        president_filter,
+        media_filter,
+    ):
+        president_filter.return_value.first.return_value = None
+        media_filter.return_value.first.return_value = None
+        request = SimpleNamespace(
+            session={'user_data': {'comissao_presidente_id': 1}},
+            comissao_title='Comissão',
+        )
+        product = SimpleNamespace(
+            id=1,
+            img_id=None,
+            produto='Produto de teste',
+            descricao='Descrição do produto',
+            valor_total=Decimal('75.00'),
+        )
+        associado = SimpleNamespace(
+            email='associado@example.com',
+            nome_responsavel='Ana Silva',
+        )
+
+        html_messages = []
+        for status in ('APROVADA', 'REPROVADA'):
+            with self.subTest(status=status):
+                result = purchase_approved_mail(product, 3, request, associado, status)
+                self.assertFalse(result)
+                html_messages.append(
+                    email_constructor.return_value.attach_alternative.call_args.args[0]
+                )
+
+        self.assertEqual(len(html_messages), 2)
+        for html_message, status in zip(html_messages, ('APROVADA', 'REPROVADA')):
+            self.assertIn(f'<strong>Situação da compra:</strong> {status}', html_message)
+            self.assertIn('<strong>Quantidade:</strong> 3', html_message)
+            self.assertIn('Descrição do produto', html_message)
+        self.assertEqual(email_constructor.return_value.send.call_count, 2)
 
 
 class EmailViewTests(TestCase):

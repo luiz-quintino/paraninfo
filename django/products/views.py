@@ -1103,7 +1103,17 @@ def product_approval(request):
 			messages.error(request, 'Ação de aprovação inválida.')
 			return redirect('products:product_approval')
 
-		purchase = get_object_or_404(tbCompra, pk=record_id, status=tbCompra.STATUS_PENDENTE)
+		try:
+			purchase = tbCompra.objects.get(
+				pk=record_id,
+				status=tbCompra.STATUS_PENDENTE,
+			)
+		except tbCompra.DoesNotExist:
+			messages.error(
+				request,
+				'Esta compra não está mais pendente. Atualize a página e tente novamente.',
+			)
+			return redirect('products:product_approval')
 		
 		if action not in ('approve', 'reject'):
 			messages.error(request, 'Ação de aprovação inválida.')
@@ -1202,6 +1212,7 @@ def product_approval(request):
 				try:
 					email_error = purchase_approved_mail(
 						purchase.produto,
+						purchase.quantidade,
 						request,
 						associado,
 						compra_result,

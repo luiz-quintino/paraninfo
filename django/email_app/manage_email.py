@@ -212,7 +212,7 @@ def purchase_mail(purchase_schedule, product, quantity, request, associado) -> b
     return email_error
 
 
-def purchase_approved_mail(product, request, associado, result) -> bool:
+def purchase_approved_mail(product, quantity, request, associado, result) -> bool:
     recipient_list = [associado.email]
     user_name = associado.nome_responsavel.split()[0].title()
     presidente_id = request.session['user_data']['comissao_presidente_id']
@@ -255,7 +255,7 @@ def purchase_approved_mail(product, request, associado, result) -> bool:
 			f'{image_html}'
 			f'<p><strong>Situação da compra:</strong> {escape(result)}</p>'
 			f'<p><strong>Produto:</strong> {escape(product.produto)}<br>'
-			f'<strong>Quantidade:</strong> {escape(product.quantidade)}</p>'
+			f'<strong>Quantidade:</strong> {quantity}<br>{escape(product.descricao)}</p>'
 			f'<p><strong>Valor total:</strong> R$ {product.valor_total}</p>'
 			f'<p>Atenciosamente,<br>{escape(request.comissao_title or "Paraninfo")}</p>'
 		)

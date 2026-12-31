@@ -1,10 +1,43 @@
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from django.test import SimpleTestCase
+from django.test import RequestFactory, SimpleTestCase
+from django.urls import reverse
 
-from .views import _build_purchase_schedule, _product_due_dates, _split_amount, _validate_product_image
+from .models import tbCompra
+from .views import (
+	_build_purchase_schedule,
+	_product_due_dates,
+	_split_amount,
+	_validate_product_image,
+	product_approval,
+)
+
+
+class ProductApprovalTests(SimpleTestCase):
+	def test_already_processed_purchase_redirects_instead_of_returning_404(self):
+		request = RequestFactory().post(
+			'/products/product-approval/',
+			{'action': 'approve, 42'},
+		)
+		request.user = SimpleNamespace(is_authenticated=True)
+
+		with patch('products.views.get_associado', return_value=SimpleNamespace(id=1)):
+			with patch(
+				'products.views.tbCompra.objects.get',
+				side_effect=tbCompra.DoesNotExist,
+			):
+				with patch('products.views.messages.error') as message_error:
+					response = product_approval(request)
+
+		self.assertEqual(response.status_code, 302)
+		self.assertEqual(response['Location'], reverse('products:product_approval'))
+		message_error.assert_called_once_with(
+			request,
+			'Esta compra não está mais pendente. Atualize a página e tente novamente.',
+		)
 
 
 class PurchaseScheduleTests(SimpleTestCase):
