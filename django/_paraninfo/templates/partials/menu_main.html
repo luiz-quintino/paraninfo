@@ -39,11 +39,12 @@
             {% if request.is_sys_admin %}
                 <hr> <!-- Linha divisória -->
                 <li><a href="{% url 'client_list' %}">Clientes</a></li>
-                <hr> <!-- Linha divisória -->
+                
             {% endif %}
 
-            
+            <hr> <!-- Linha divisória -->
             <li>
+                
                 <form method="post" action="{% url 'logout' %}">
                     {% csrf_token %}
                     <a href="#" onclick="this.closest('form').submit(); return false;" >Sair</a>

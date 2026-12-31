@@ -12,7 +12,7 @@
     <h2>Enviar email</h2>
     <form method="post">
         {% csrf_token %}
-        <div class="form-group">
+        <div class="form-group email-title-field">
             <label for="titulo">Título</label>
             <input type="text" id="titulo" name="titulo" value="{{ titulo }}" maxlength="255" required>
         </div>
