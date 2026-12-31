@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
@@ -7,7 +8,11 @@ from django.contrib.auth.models import Group, User
 from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
 
-from email_app.manage_email import purchase_approved_mail, purchase_mail
+from email_app.manage_email import (
+    purchase_approved_mail,
+    purchase_mail,
+    send_paraninfo_email,
+)
 from email_app.models import tbEmail
 from email_app.views import email_detail
 from users.models import tbAssociados
@@ -99,6 +104,108 @@ class PurchaseMailTests(SimpleTestCase):
         self.assertEqual(email_constructor.return_value.send.call_count, 2)
 
 
+class RichEmailSendingTests(SimpleTestCase):
+    @patch('email_app.manage_email.tbAssociados.objects.filter')
+    @patch('email_app.manage_email.EmailMultiAlternatives')
+    def test_html_message_is_sent_with_plain_text_fallback(
+        self,
+        email_constructor,
+        president_filter,
+    ):
+        president_filter.return_value.first.return_value = None
+        request = SimpleNamespace(
+            session={'user_data': {'comissao_presidente_id': 1}},
+        )
+
+        result = send_paraninfo_email(
+            request,
+            'Aviso',
+            'Conteúdo em texto',
+            ['associado@example.com'],
+            html_message='<p>Conteúdo <strong>formatado</strong></p>',
+        )
+
+        self.assertEqual(result, {})
+        email_constructor.assert_called_once()
+        email_constructor.return_value.attach_alternative.assert_called_once_with(
+            '<p>Conteúdo <strong>formatado</strong></p>',
+            'text/html',
+        )
+        email_constructor.return_value.send.assert_called_once_with(fail_silently=False)
+
+    @patch('email_app.manage_email.tbAssociados.objects.filter')
+    @patch('email_app.manage_email.send_mail')
+    def test_plain_message_still_uses_text_email(self, send_mail, president_filter):
+        president_filter.return_value.first.return_value = None
+        request = SimpleNamespace(
+            session={'user_data': {'comissao_presidente_id': 1}},
+        )
+
+        result = send_paraninfo_email(
+            request,
+            'Aviso',
+            'Conteúdo simples',
+            ['associado@example.com'],
+        )
+
+        self.assertEqual(result, {})
+        send_mail.assert_called_once()
+        self.assertEqual(send_mail.call_args.kwargs['message'], 'Conteúdo simples')
+
+    @patch('email_app.views.send_paraninfo_email', return_value={})
+    @patch('email_app.views.tbEmail.objects.create')
+    @patch('email_app.views.save_log', return_value=123)
+    @patch('email_app.views.transaction.atomic')
+    @patch('email_app.views.tbAssociados.objects.filter')
+    def test_email_view_sanitizes_and_sends_rich_content(
+        self,
+        associates_filter,
+        atomic,
+        _save_log,
+        create_email,
+        send_email,
+    ):
+        from email_app.views import email
+
+        recipient = SimpleNamespace(id=8, email='associado@example.com')
+
+        class RecipientQuery:
+            def exclude(self, **_filters):
+                return self
+
+            def order_by(self, *_fields):
+                return self
+
+            def filter(self, **_filters):
+                return [recipient]
+
+        associates_filter.return_value = RecipientQuery()
+        atomic.return_value = nullcontext()
+        request = RequestFactory().post(reverse('email'), {
+            'titulo': 'Aviso formatado',
+            'conteudo': '<p>Olá <b>associados</b></p><script>alert(1)</script>',
+            'associados': ['8'],
+        })
+        request.user = SimpleNamespace(is_authenticated=True)
+        request.comissao = 1
+        request.is_admin = True
+        request.is_app_admin = False
+
+        with patch('email_app.views.messages.success'):
+            response = email(request)
+
+        self.assertEqual(response.status_code, 302)
+        expected_html = '<p>Olá <b>associados</b></p>alert(1)'
+        create_email.assert_called_once()
+        self.assertEqual(create_email.call_args.kwargs['conteudo'], expected_html)
+        send_email.assert_called_once()
+        self.assertEqual(
+            send_email.call_args.kwargs['message_text'],
+            'Olá associados\nalert(1)',
+        )
+        self.assertEqual(send_email.call_args.kwargs['html_message'], expected_html)
+
+
 class EmailViewTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='sender', password='test')
@@ -129,8 +236,8 @@ class EmailViewTests(TestCase):
         return request
 
     @patch('email_app.views.save_log', return_value=123)
-    @patch('email_app.views.send_mail')
-    def test_email_persists_distribution_and_sends(self, send_mail, save_log):
+    @patch('email_app.views.send_paraninfo_email', return_value={})
+    def test_email_persists_distribution_and_sends(self, send_paraninfo_email, save_log):
         from email_app.views import email
 
         request = self._request(reverse('email'), {
@@ -143,7 +250,38 @@ class EmailViewTests(TestCase):
         self.assertEqual(record.titulo, 'Aviso')
         self.assertEqual(record.distribuicao, f'["{self.recipient.id}"]')
         self.assertEqual(record.log_id, 123)
-        send_mail.assert_called_once()
+        self.assertEqual(record.conteudo, 'Informação')
+        send_paraninfo_email.assert_called_once()
+        self.assertEqual(
+            send_paraninfo_email.call_args.kwargs['html_message'],
+            'Informação',
+        )
+
+    @patch('email_app.views.save_log', return_value=123)
+    @patch('email_app.views.send_paraninfo_email', return_value={})
+    def test_email_sanitizes_rich_content_before_storing_and_sending(
+        self,
+        send_paraninfo_email,
+        _save_log,
+    ):
+        from email_app.views import email
+
+        request = self._request(reverse('email'), {
+            'titulo': 'Aviso formatado',
+            'conteudo': '<p>Olá <b>associados</b></p><script>alert(1)</script>',
+            'associados': [str(self.recipient.id)],
+        })
+
+        response = email(request)
+
+        self.assertEqual(response.status_code, 302)
+        record = tbEmail.objects.get(titulo='Aviso formatado')
+        self.assertEqual(record.conteudo, '<p>Olá <b>associados</b></p>alert(1)')
+        self.assertNotIn('<script>', record.conteudo)
+        self.assertEqual(
+            send_paraninfo_email.call_args.kwargs['html_message'],
+            record.conteudo,
+        )
 
     def test_email_detail_returns_distribution_and_sender(self):
         record = tbEmail.objects.create(
@@ -155,3 +293,4 @@ class EmailViewTests(TestCase):
         response = email_detail(request, record.id)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['distribuicao'], ['Destinatário'])
+        self.assertEqual(response.json()['conteudo_html'], 'Informação')

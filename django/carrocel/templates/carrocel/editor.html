@@ -6,7 +6,7 @@
 {% block content %}
 <div class="container carousel-editor-page">
     <h2>{% if carousel %}Editar carrocel{% else %}Incluir carrocel{% endif %}</h2>
-    <form method="post" enctype="multipart/form-data" class="carousel-editor-form">
+    <form method="post" enctype="multipart/form-data" class="carousel-editor-form" data-rich-text-form>
         {% csrf_token %}
         {% if form.non_field_errors %}
             <div class="carousel-form-errors">{{ form.non_field_errors }}</div>
@@ -18,15 +18,15 @@
             {{ form.titulo.errors }}
         </div>
 
-        <div class="form-group carousel-rich-text">
+        <div class="form-group carousel-rich-text" data-rich-text-container>
             <label for="carousel-text-editor">Texto</label>
-            <div class="carousel-toolbar" role="toolbar" aria-label="Formatação do texto">
+            <div class="rich-text-toolbar" data-rich-text-toolbar role="toolbar" aria-label="Formatação do texto">
                 <button type="button" data-format="bold" aria-label="Negrito"><strong>N</strong></button>
                 <button type="button" data-format="italic" aria-label="Itálico"><em>I</em></button>
                 <button type="button" data-format="underline" aria-label="Sublinhado"><u>S</u></button>
                 <button type="button" data-format="link">Inserir link</button>
             </div>
-            <div id="carousel-text-editor" class="carousel-text-editor" contenteditable="true" role="textbox" aria-multiline="true">{{ text_html|safe }}</div>
+            <div id="carousel-text-editor" class="rich-text-editor" data-rich-text-editor data-rich-text-input="texto" contenteditable="true" role="textbox" aria-multiline="true">{{ text_html|safe }}</div>
             {{ form.texto }}
             {{ form.texto.errors }}
         </div>
@@ -69,5 +69,6 @@
         </div>
     </form>
 </div>
-<script src="{% static 'carrocel_editor.js' %}?v=2" defer></script>
+<script src="{% static 'rich_text_editor.js' %}?v=1" defer></script>
+<script src="{% static 'carrocel_editor.js' %}?v=3" defer></script>
 {% endblock %}

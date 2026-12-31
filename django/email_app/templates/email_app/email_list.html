@@ -31,11 +31,11 @@
         <p><strong>Data:</strong> <span id="detail-data"></span></p>
         <p><strong>Título:</strong> <span id="detail-titulo"></span></p>
         <p><strong>Conteúdo:</strong></p>
-        <div id="detail-conteudo"></div>
+        <div id="detail-conteudo" class="email-content"></div>
         <p><strong>Lista de distribuição:</strong></p>
         <ul id="detail-distribuicao"></ul>
         <p><strong>Enviado por:</strong> <span id="detail-remetente"></span></p>
     </div>
 </div>
-<script src="{% static 'email.js' %}"></script>
+<script src="{% static 'email.js' %}?v=2" defer></script>
 {% endblock %}

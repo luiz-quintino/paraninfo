@@ -8,4 +8,5 @@
 .email-modal[hidden] { display: none; }
 .email-modal-card { position: relative; width: min(680px, 92vw); max-height: 85vh; overflow-y: auto; background: #fff; border-radius: 8px; padding: 1.5rem; }
 .email-modal-close { position: absolute; right: 1rem; top: .5rem; border: 0; background: transparent; font-size: 1.75rem; cursor: pointer; }
+.email-page .rich-text-editor { min-height: 12rem; }
 @media (max-width: 700px) { .email-distribution { grid-template-columns: 1fr; } }

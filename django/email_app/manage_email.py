@@ -87,7 +87,7 @@ Atenciosamente,
 {},
 """
 
-def send_paraninfo_email(request, subject, message_text, recipient_list) -> dict:
+def send_paraninfo_email(request, subject, message_text, recipient_list, html_message=None) -> dict:
     email_error = {}
     try:
         recipient_list = recipient_list if isinstance(recipient_list, list) else [recipient_list]
@@ -97,13 +97,24 @@ def send_paraninfo_email(request, subject, message_text, recipient_list) -> dict
             recipient_list.append(presidente.email)
 
         from_address = parseaddr(settings.DEFAULT_FROM_EMAIL)[1]
-        send_mail(
-            subject=subject,
-            message=(message_text),
-            from_email=formataddr(('Paraninfo', from_address)),
-            recipient_list=recipient_list,
-            fail_silently=False,
-        )
+        from_email = formataddr(('Paraninfo', from_address))
+        if html_message:
+            email = EmailMultiAlternatives(
+                subject=subject,
+                body=message_text,
+                from_email=from_email,
+                to=recipient_list,
+            )
+            email.attach_alternative(html_message, 'text/html')
+            email.send(fail_silently=False)
+        else:
+            send_mail(
+                subject=subject,
+                message=message_text,
+                from_email=from_email,
+                recipient_list=recipient_list,
+                fail_silently=False,
+            )
     except (
         DatabaseError,
         KeyError,

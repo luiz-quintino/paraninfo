@@ -44,7 +44,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const detail = await response.json();
             document.getElementById('detail-data').textContent = detail.data;
             document.getElementById('detail-titulo').textContent = detail.titulo;
-            document.getElementById('detail-conteudo').textContent = detail.conteudo;
+            document.getElementById('detail-conteudo').innerHTML = detail.conteudo_html;
             document.getElementById('detail-remetente').textContent = detail.remetente;
             document.getElementById('detail-distribuicao').replaceChildren(
                 ...detail.distribuicao.map(name => {

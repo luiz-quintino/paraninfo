@@ -1,14 +1,16 @@
 import json
 import logging
+from html import unescape
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.mail import send_mail
 from django.db import DatabaseError, transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
+from django.utils.html import strip_tags
 
 from config.menus import MENU_VOLTAR
+from carrocel.rich_text import sanitize_rich_text
 from home.models import tbLog, tbSessao
 from email_app.models import tbEmail
 from users.models import tbAssociados
@@ -20,6 +22,11 @@ from email_app.manage_email import send_paraninfo_email
 
 
 logger = logging.getLogger(__name__)
+
+
+def _plain_text_from_rich_text(value):
+    plain_text = value.replace('<br>', '\n').replace('</p>', '\n').replace('</div>', '\n')
+    return unescape(strip_tags(plain_text)).strip()
 
 
 def _email_permission(request):
@@ -41,14 +48,15 @@ def email(request):
 
     if request.method == 'POST':
         titulo = request.POST.get('titulo', '').strip()
-        conteudo = request.POST.get('conteudo', '').strip()
+        conteudo = sanitize_rich_text(request.POST.get('conteudo', ''))
+        plain_content = _plain_text_from_rich_text(conteudo)
         try:
             ids = [int(value) for value in request.POST.getlist('associados')]
         except (TypeError, ValueError):
             ids = []
 
         recipients = list(associados.filter(id__in=set(ids)))
-        if not titulo or not conteudo or not recipients:
+        if not titulo or not plain_content or not recipients:
             messages.error(request, 'Informe título, conteúdo e ao menos um associado.')
             
         else:
@@ -79,8 +87,9 @@ def email(request):
                 email_result = send_paraninfo_email(
                     request=request,
                     subject=titulo,
-                    message_text=conteudo,
+                    message_text=plain_content,
                     recipient_list=[record.email for record in recipients],
+                    html_message=conteudo,
                 )
 
                 if email_result:
@@ -94,6 +103,7 @@ def email(request):
         'associados': associados,
         'titulo': request.POST.get('titulo', ''),
         'conteudo': request.POST.get('conteudo', ''),
+        'conteudo_html': sanitize_rich_text(request.POST.get('conteudo', '')),
         'selected_ids': request.POST.getlist('associados'),
     }
     return render(request, 'email_app/email.html', context)
@@ -140,6 +150,7 @@ def email_detail(request, email_id):
         'data': registro.data.strftime('%d/%m/%Y %H:%M'),
         'titulo': registro.titulo,
         'conteudo': registro.conteudo,
+        'conteudo_html': sanitize_rich_text(registro.conteudo),
         'distribuicao': nomes,
         'remetente': remetente,
     })

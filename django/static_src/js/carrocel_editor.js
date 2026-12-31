@@ -1,32 +1,11 @@
 document.addEventListener('DOMContentLoaded', () => {
     const form = document.querySelector('.carousel-editor-form');
-    const editor = document.getElementById('carousel-text-editor');
-    const textInput = form?.querySelector('[name="texto"]');
     const imageInput = document.getElementById('carousel-image-input');
     const addImagesButton = document.getElementById('add-carousel-images');
     const previews = document.querySelector('[data-carousel-image-previews]');
     const compressionStatus = document.querySelector('[data-image-compression-status]');
-    if (!form || !editor || !textInput || !imageInput || !addImagesButton || !previews || !compressionStatus) return;
+    if (!form || !imageInput || !addImagesButton || !previews || !compressionStatus) return;
     addImagesButton.addEventListener('click', () => imageInput.click());
-
-    document.querySelectorAll('[data-format]').forEach((button) => {
-        button.addEventListener('mousedown', (event) => event.preventDefault());
-        button.addEventListener('click', () => {
-            editor.focus();
-            const command = button.dataset.format;
-            if (command === 'link') {
-                const selection = window.getSelection();
-                if (!selection || selection.isCollapsed) {
-                    window.alert('Selecione o texto que será transformado em link.');
-                    return;
-                }
-                const href = window.prompt('Informe o endereço do link (http, https ou mailto):');
-                if (href) document.execCommand('createLink', false, href);
-                return;
-            }
-            document.execCommand(command, false);
-        });
-    });
 
     let newFiles = [];
     let previewObjectUrls = [];
@@ -97,8 +76,6 @@ document.addEventListener('DOMContentLoaded', () => {
     form.addEventListener('submit', (event) => {
         if (isProcessingImages) {
             event.preventDefault();
-            return;
         }
-        textInput.value = editor.innerHTML;
     });
 });
