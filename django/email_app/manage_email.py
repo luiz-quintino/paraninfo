@@ -179,7 +179,7 @@ def purchase_mail(purchase_schedule, product, quantity, request, associado) -> b
             f'{image_html}'
             f'<p><strong>Situação:</strong> Pendente de aprovação.</p>'
             f'<p><strong>Produto:</strong> {escape(product.produto)}<br>'
-            f'<strong>Quantidade:</strong> {quantity}<br>{escape(product.quantidade)}</p>'
+            f'<strong>Quantidade:</strong> {quantity}<br>{escape(product.descricao)}</p>'
             f'<p><strong>Valor total:</strong> R$ {product.valor_total}</p>'
             f'<p><strong>Plano de pagamento:</strong><br>{escape(payment_text).replace(chr(10), "<br>")}</p>'
             f'<p>Atenciosamente,<br>{escape(request.comissao_title or "Paraninfo")}</p>'

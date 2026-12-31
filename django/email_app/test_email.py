@@ -1,13 +1,59 @@
+from datetime import date
+from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth.models import Group, User
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
 
+from email_app.manage_email import purchase_mail
 from email_app.models import tbEmail
 from email_app.views import email_detail
 from users.models import tbAssociados
 from config.constants import ATIVO
+
+
+class PurchaseMailTests(SimpleTestCase):
+    @patch('email_app.manage_email.tbMediaFiles.objects.filter')
+    @patch('email_app.manage_email.tbAssociados.objects.filter')
+    @patch('email_app.manage_email.EmailMultiAlternatives')
+    def test_purchase_email_includes_product_description(
+        self,
+        email_constructor,
+        president_filter,
+        media_filter,
+    ):
+        president_filter.return_value.first.return_value = None
+        media_filter.return_value.first.return_value = None
+        request = SimpleNamespace(
+            session={'user_data': {'comissao_presidente_id': 1}},
+            comissao_title='Comissão',
+        )
+        product = SimpleNamespace(
+            id=1,
+            img_id=None,
+            produto='Produto de teste',
+            descricao='Descrição do produto',
+            valor_total=Decimal('25.00'),
+        )
+        associado = SimpleNamespace(
+            email='associado@example.com',
+            nome_responsavel='Ana Silva',
+        )
+        schedule = [{
+            'number': 1,
+            'due_date': date(2027, 1, 15),
+            'value': Decimal('25.00'),
+        }]
+
+        result = purchase_mail(schedule, product, 1, request, associado)
+
+        self.assertFalse(result)
+        email_constructor.return_value.attach_alternative.assert_called_once()
+        html_message = email_constructor.return_value.attach_alternative.call_args.args[0]
+        self.assertIn('Descrição do produto', html_message)
+        email_constructor.return_value.send.assert_called_once_with(fail_silently=False)
 
 
 class EmailViewTests(TestCase):
